@@ -1,0 +1,13 @@
+import { Router } from 'express';
+import { webhookRateLimiter } from '../../middleware/rateLimit.js';
+import { callsController } from './controllers/calls.controller.js';
+
+const router = Router();
+
+router.use(webhookRateLimiter);
+router.post('/incoming', callsController.webhookIncoming);
+router.post('/status', callsController.webhookStatus);
+router.post('/recording', callsController.webhookRecording);
+router.post('/transcription', callsController.webhookTranscription);
+
+export default router;

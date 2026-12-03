@@ -1,0 +1,41 @@
+import mongoose, { Schema } from 'mongoose';
+
+const callSettingsSchema = new Schema(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
+    assistantEnabled: { type: Boolean, default: true },
+    assignedPhoneNumber: { type: String, default: null },
+    greetingMessage: {
+      type: String,
+      default: 'Hello, the user is currently unavailable. This call may be recorded. How can I assist you?',
+    },
+    recordingConsentRequired: { type: Boolean, default: true },
+    availabilityMode: {
+      type: String,
+      enum: ['always_ai', 'when_busy', 'outside_hours', 'disabled'],
+      default: 'when_busy',
+    },
+    fallbackNumber: { type: String, default: null },
+    allowedActions: {
+      type: [String],
+      default: ['check_calendar_availability', 'take_message', 'create_reminder'],
+    },
+  },
+  { timestamps: true }
+);
+
+const callKnowledgeBaseSchema = new Schema(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    question: { type: String, required: true, trim: true },
+    answer: { type: String, required: true, trim: true },
+    active: { type: Boolean, default: true },
+  },
+  { timestamps: true }
+);
+
+export const CallSettingsModel =
+  mongoose.models.CallSettings || mongoose.model('CallSettings', callSettingsSchema, 'callSettings');
+export const CallKnowledgeBaseModel =
+  mongoose.models.CallKnowledgeBase ||
+  mongoose.model('CallKnowledgeBase', callKnowledgeBaseSchema, 'callKnowledgeBases');

@@ -1,0 +1,87 @@
+import { sendSuccess } from '../../../utils/response.js';
+import { authService } from '../services/auth.service.js';
+
+export const authController = {
+  async register(req, res, next) {
+    try {
+      const result = await authService.register(req.body, {
+        userAgent: req.header('user-agent'),
+        ipAddress: req.ip,
+        requestId: req.requestId,
+      });
+      sendSuccess(res, result, 201);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async login(req, res, next) {
+    try {
+      const result = await authService.login(req.body, {
+        userAgent: req.header('user-agent'),
+        ipAddress: req.ip,
+        requestId: req.requestId,
+      });
+      sendSuccess(res, result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async logout(req, res, next) {
+    try {
+      const result = await authService.logout(req.user.id, req.user.sessionId, req.requestId);
+      sendSuccess(res, result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async refresh(req, res, next) {
+    try {
+      const result = await authService.refresh(req.body.refreshToken, {
+        userAgent: req.header('user-agent'),
+        ipAddress: req.ip,
+      });
+      sendSuccess(res, result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async verifyEmail(req, res, next) {
+    try {
+      const result = await authService.verifyEmail(req.body.email, req.body.code);
+      sendSuccess(res, result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async forgotPassword(req, res, next) {
+    try {
+      const result = await authService.forgotPassword(req.body.email);
+      sendSuccess(res, result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async resetPassword(req, res, next) {
+    try {
+      const result = await authService.resetPassword(req.body.token, req.body.newPassword);
+      sendSuccess(res, result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async me(req, res, next) {
+    try {
+      const user = await authService.getCurrentUser(req.user.id);
+      sendSuccess(res, { user });
+    } catch (err) {
+      next(err);
+    }
+  },
+};

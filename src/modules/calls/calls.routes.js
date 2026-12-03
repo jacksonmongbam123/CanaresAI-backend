@@ -1,0 +1,21 @@
+import { Router } from 'express';
+import { authenticate } from '../../middleware/authenticate.js';
+import { validate } from '../../middleware/validate.js';
+import { callsController } from './controllers/calls.controller.js';
+import { createContactSchema, simulateCallSchema } from './validators/calls.validator.js';
+
+const router = Router();
+
+router.use(authenticate);
+router.get('/contacts', callsController.listContacts);
+router.post('/contacts', validate({ body: createContactSchema }), callsController.createContact);
+router.delete('/contacts/:id', callsController.deleteContact);
+
+router.post('/simulate', validate({ body: simulateCallSchema }), callsController.simulate);
+router.get('/', callsController.list);
+router.get('/:id', callsController.getOne);
+router.get('/:id/transcript', callsController.transcript);
+router.get('/:id/summary', callsController.summary);
+router.post('/:id/summarize', callsController.summarize);
+
+export default router;

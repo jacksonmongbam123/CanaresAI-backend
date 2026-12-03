@@ -1,0 +1,40 @@
+import { sendSuccess } from '../../../utils/response.js';
+import { notificationsService } from '../services/notifications.service.js';
+
+export const notificationsController = {
+  async list(req, res, next) {
+    try {
+      const items = await notificationsService.list(req.user.id);
+      sendSuccess(res, { notifications: items });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async markRead(req, res, next) {
+    try {
+      const notification = await notificationsService.markRead(req.user.id, String(req.params.id));
+      sendSuccess(res, notification);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getPreferences(req, res, next) {
+    try {
+      const prefs = await notificationsService.getPreferences(req.user.id);
+      sendSuccess(res, prefs);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async updatePreferences(req, res, next) {
+    try {
+      const prefs = await notificationsService.updatePreferences(req.user.id, req.body);
+      sendSuccess(res, prefs);
+    } catch (err) {
+      next(err);
+    }
+  },
+};
