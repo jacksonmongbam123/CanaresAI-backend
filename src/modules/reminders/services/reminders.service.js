@@ -1,7 +1,7 @@
 import { Type } from '@google/genai';
 import { AppError, ERROR_CODES } from '../../../constants/errors.js';
 import { QUEUES } from '../../../constants/events.js';
-import { cancelScheduledInProcessJob, enqueueJob } from '../../../queues/producers/job.producer.js';
+import { cancelScheduledJob, enqueueJob } from '../../../queues/producers/job.producer.js';
 import { aiGateway } from '../../../services/ai/ai.gateway.js';
 import { UserRepository } from '../../auth/auth.repository.js';
 import { subscriptionsService } from '../../subscriptions/services/subscriptions.service.js';
@@ -46,15 +46,44 @@ export function computeNextOccurrenceDate(currentIso, recurrenceRule) {
     return base;
   }
   if (recurrenceRule === 'monthly') {
+    // Clamp to the last day of the target month (Jan 31 -> Feb 28, not Mar 3)
+    const day = base.getUTCDate();
+    base.setUTCDate(1);
     base.setUTCMonth(base.getUTCMonth() + 1);
+    const lastDay = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + 1, 0)).getUTCDate();
+    base.setUTCDate(Math.min(day, lastDay));
     return base;
   }
   return null;
 }
 
+/**
+ * Next occurrence that is still in the future. After downtime a recurring reminder
+ * skips the occurrences it missed instead of firing once for each of them.
+ */
+export function computeNextFutureOccurrence(currentIso, recurrenceRule, now = new Date()) {
+  let next = computeNextOccurrenceDate(currentIso, recurrenceRule);
+  let guard = 0;
+  while (next && next.getTime() <= now.getTime() && guard < 5000) {
+    next = computeNextOccurrenceDate(next.toISOString(), recurrenceRule);
+    guard++;
+  }
+  return next;
+}
+
+export function occurrenceKeyFor(reminderId, scheduledAt) {
+  return `${String(reminderId)}:${new Date(scheduledAt).toISOString()}`;
+}
+
+async function cancelReminderJob(reminder) {
+  const occurrenceKey = occurrenceKeyFor(reminder._id, reminder.scheduledAtUtc);
+  await cancelScheduledJob(QUEUES.REMINDER, `rem-${occurrenceKey}`);
+  return occurrenceKey;
+}
+
 async function scheduleReminderJob(reminder) {
   const dueAt = new Date(reminder.scheduledAtUtc);
-  const occurrenceKey = `${String(reminder._id)}:${dueAt.toISOString()}`;
+  const occurrenceKey = occurrenceKeyFor(reminder._id, dueAt);
 
   const existingOcc = await ReminderOccurrenceRepository.findOne({ occurrenceKey });
   if (!existingOcc) {
@@ -167,11 +196,22 @@ export const remindersService = {
 
     const nextUpdates = { ...updates };
     if (updates.scheduledAtUtc) {
-      nextUpdates.nextRunAt = new Date(String(updates.scheduledAtUtc)).toISOString();
+      const nextDue = new Date(String(updates.scheduledAtUtc)).toISOString();
+      nextUpdates.scheduledAtUtc = nextDue;
+      nextUpdates.nextRunAt = nextDue;
     }
 
     const updated = await ReminderRepository.updateOne({ _id: reminderId, userId }, nextUpdates);
-    if (updated && updated.status === 'scheduled') {
+    if (!updated) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Reminder not found');
+
+    const rescheduled =
+      new Date(updated.scheduledAtUtc).getTime() !== new Date(existing.scheduledAtUtc).getTime();
+    if (rescheduled || updated.status !== 'scheduled') {
+      // Drop the job and pending occurrence for the old time so it cannot fire as well
+      const oldKey = await cancelReminderJob(existing);
+      await ReminderOccurrenceRepository.deleteMany({ occurrenceKey: oldKey, status: 'pending' });
+    }
+    if (updated.status === 'scheduled') {
       await scheduleReminderJob(updated);
     }
     return updated;
@@ -181,8 +221,7 @@ export const remindersService = {
     const existing = await ReminderRepository.findOne({ _id: reminderId, userId });
     if (!existing) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Reminder not found');
 
-    const occKey = `${reminderId}:${new Date(existing.scheduledAtUtc).toISOString()}`;
-    cancelScheduledInProcessJob(`rem-${occKey}`);
+    await cancelReminderJob(existing);
 
     return ReminderRepository.updateOne(
       { _id: reminderId, userId },
@@ -194,8 +233,7 @@ export const remindersService = {
     const existing = await ReminderRepository.findOne({ _id: reminderId, userId });
     if (!existing) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Reminder not found');
 
-    const occKey = `${reminderId}:${new Date(existing.scheduledAtUtc).toISOString()}`;
-    cancelScheduledInProcessJob(`rem-${occKey}`);
+    await cancelReminderJob(existing);
 
     await ReminderOccurrenceRepository.deleteMany({ reminderId, userId });
     await ReminderRepository.deleteOne({ _id: reminderId, userId });

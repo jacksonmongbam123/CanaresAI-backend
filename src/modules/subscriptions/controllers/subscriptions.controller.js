@@ -20,7 +20,8 @@ export const subscriptionsController = {
       const result = await subscriptionsService.changePlan(
         req.user.id,
         req.body.planId,
-        req.requestId
+        req.requestId,
+        req.user.role
       );
       sendSuccess(res, result);
     } catch (err) {

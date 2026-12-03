@@ -25,13 +25,38 @@ const ALLOWED_MIME_TYPES = new Set([
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 ]);
 
+const MIME_BY_EXTENSION = {
+  '.pdf': 'application/pdf',
+  '.txt': 'text/plain',
+  '.md': 'text/markdown',
+  '.csv': 'text/csv',
+  '.json': 'application/json',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+};
+
+/**
+ * Browsers and API clients often label .md, .csv and .docx uploads as
+ * application/octet-stream (or leave the type empty). Fall back to the file extension;
+ * the content signature is still checked afterwards.
+ */
+function resolveMimeType(originalName, declaredType) {
+  const declared = String(declaredType || '').split(';')[0].trim().toLowerCase();
+  if (ALLOWED_MIME_TYPES.has(declared)) return declared;
+  return MIME_BY_EXTENSION[path.extname(originalName || '').toLowerCase()] || declared;
+}
+
 function sanitizeDocument(doc) {
   const { storageKey: _omitStorageKey, checksumSha256: _omitChecksum, ...safe } = doc;
   return safe;
 }
 
 export const documentsService = {
-  async uploadDocument(params) {
+  async uploadDocument(input) {
+    const params = { ...input, mimeType: resolveMimeType(input.originalName, input.mimeType) };
     if (!ALLOWED_MIME_TYPES.has(params.mimeType)) {
       throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, `Unsupported MIME type: ${params.mimeType}`);
     }

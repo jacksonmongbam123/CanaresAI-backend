@@ -1,8 +1,11 @@
 import { Type } from '@google/genai';
 import { SOCKET_EVENTS } from '../constants/events.js';
 import { CallRepository, CallSummaryRepository, CallTranscriptRepository } from '../modules/calls/calls.repository.js';
+import { upsertCallTranscript } from '../modules/calls/services/calls.service.js';
 import { aiGateway } from '../services/ai/ai.gateway.js';
 import { notificationService } from '../services/email/notification.service.js';
+import { storageService } from '../services/storage/storage.service.js';
+import { telephonyAdapter } from '../services/telephony/telephony.adapter.js';
 import { emitToUser } from '../sockets/events.js';
 import { logger } from '../utils/logger.js';
 
@@ -18,6 +21,31 @@ const callSummarySchema = {
   required: ['summary', 'callerIntent', 'confidence', 'proposedAction', 'actionItems'],
 };
 
+/** Downloads the caller's recorded message, keeps a private copy and turns it into a transcript. */
+async function ingestRecording(call, recordingUrl, requestId) {
+  const userId = String(call.userId);
+  const audio = await telephonyAdapter.downloadRecording(recordingUrl);
+
+  const { storageKey } = await storageService.uploadPrivateObject({
+    userId,
+    folder: 'recordings',
+    extension: 'mp3',
+    mimeType: 'audio/mpeg',
+    buffer: audio,
+  });
+  await CallRepository.updateOne({ _id: call._id }, { recordingStorageKey: storageKey });
+
+  const transcription = await aiGateway.transcribeAudio(
+    { base64: audio.toString('base64'), mimeType: 'audio/mpeg' },
+    { userId, requestId, operation: 'worker.callTranscribe' }
+  );
+  const text = String(transcription.output || '').trim();
+  if (text) {
+    await upsertCallTranscript(call, text);
+  }
+  logger.info('Call recording stored and transcribed', { callId: String(call._id), hasText: Boolean(text) });
+}
+
 export async function processCallAnalysisJob(data) {
   const callId = String(data.callId || '');
   const userId = String(data.userId || '');
@@ -29,6 +57,18 @@ export async function processCallAnalysisJob(data) {
   const call = await CallRepository.findOne({ _id: callId, userId });
   if (!call) return;
 
+  if (data.recordingUrl) {
+    try {
+      await ingestRecording(call, String(data.recordingUrl), requestId);
+    } catch (err) {
+      // Still summarise with whatever transcript exists rather than dropping the call
+      logger.error('Call recording could not be processed', {
+        callId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
   const transcript = await CallTranscriptRepository.findOne({ callId, userId });
   const transcriptText = transcript?.rawText || call.summary || 'Caller hung up without leaving a message.';
 
@@ -38,33 +78,31 @@ export async function processCallAnalysisJob(data) {
     { userId, requestId, operation: 'worker.callAnalysis', thinkingLevel: 'LOW' }
   );
 
+  const output = aiRes.output || {};
+  const fields = {
+    summary: String(output.summary || '').trim() || 'No summary could be generated for this call.',
+    callerIntent: String(output.callerIntent || '').trim() || 'unknown',
+    confidence: Number.isFinite(Number(output.confidence)) ? Number(output.confidence) : 0,
+    entities: {},
+    proposedAction: output.proposedAction || 'none',
+    actionExecutionStatus:
+      output.proposedAction === 'book_appointment' || output.proposedAction === 'cancel_appointment'
+        ? 'awaiting_confirmation'
+        : 'none',
+    actionItems: Array.isArray(output.actionItems) ? output.actionItems.map(String) : [],
+  };
+
+  // The same version can run twice (status callback, then the recording transcript): keep the newer result
   const existingSummary = await CallSummaryRepository.findOne({ callId, analysisVersion });
-  if (!existingSummary) {
-    await CallSummaryRepository.create({
-      userId,
-      callId,
-      analysisVersion,
-      summary: aiRes.output.summary,
-      callerIntent: aiRes.output.callerIntent,
-      confidence: aiRes.output.confidence,
-      entities: {},
-      proposedAction: aiRes.output.proposedAction,
-      actionExecutionStatus:
-        aiRes.output.proposedAction === 'book_appointment' ||
-        aiRes.output.proposedAction === 'cancel_appointment'
-          ? 'awaiting_confirmation'
-          : 'none',
-      actionItems: aiRes.output.actionItems,
-    });
+  if (existingSummary) {
+    await CallSummaryRepository.updateOne({ _id: existingSummary._id }, fields);
+  } else {
+    await CallSummaryRepository.create({ userId, callId, analysisVersion, ...fields });
   }
 
   const updatedCall = await CallRepository.updateOne(
     { _id: callId, userId },
-    {
-      summary: aiRes.output.summary,
-      callerIntent: aiRes.output.callerIntent,
-      status: 'completed',
-    }
+    { summary: fields.summary, callerIntent: fields.callerIntent, status: 'completed' }
   );
 
   emitToUser(userId, SOCKET_EVENTS.CALL_COMPLETED, updatedCall);
@@ -73,7 +111,7 @@ export async function processCallAnalysisJob(data) {
     userId,
     type: 'call',
     title: `Call Summary Ready (${call.callerNumber})`,
-    body: aiRes.output.summary,
+    body: fields.summary,
     idempotencyKey: `call-summary:${callId}:v${analysisVersion}`,
     metadata: { callId },
   });

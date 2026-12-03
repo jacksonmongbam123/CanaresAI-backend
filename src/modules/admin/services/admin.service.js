@@ -49,6 +49,18 @@ export const adminService = {
   },
 
   async updateUser(actorUserId, targetUserId, updates, requestId) {
+    if (String(actorUserId) === String(targetUserId)) {
+      const selfSuspend = updates.status && updates.status !== 'active';
+      const selfDemote = updates.role && updates.role !== 'admin';
+      if (selfSuspend || selfDemote) {
+        throw new AppError(
+          400,
+          ERROR_CODES.VALIDATION_ERROR,
+          'You cannot suspend or demote your own account. Ask another admin to do it.'
+        );
+      }
+    }
+
     const updated = await UserRepository.updateOne({ _id: targetUserId }, updates);
     if (!updated) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'User not found');
 

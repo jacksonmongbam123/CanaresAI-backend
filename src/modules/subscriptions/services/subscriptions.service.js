@@ -1,3 +1,4 @@
+import { env } from '../../../../config/env.js';
 import { AppError, ERROR_CODES } from '../../../constants/errors.js';
 import { SUBSCRIPTION_PLANS } from '../../../constants/plans.js';
 import { auditService } from '../../../services/audit/audit.service.js';
@@ -36,7 +37,11 @@ export const subscriptionsService = {
   async getUsageSummary(userId) {
     const [documentsCount, ocrCount, remindersCount, logs] = await Promise.all([
       DocumentRepository.count({ userId }),
-      OcrJobRepository.count({ userId }),
+      // The OCR allowance is monthly: count jobs from the last 30 days only
+      OcrJobRepository.count({
+        userId,
+        createdAt: { $gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString() },
+      }),
       ReminderRepository.count({ userId }),
       UsageLogRepository.findMany({ userId }),
     ]);
@@ -89,9 +94,20 @@ export const subscriptionsService = {
     }
   },
 
-  async changePlan(userId, planId, requestId) {
+  async changePlan(userId, planId, requestId, actorRole = 'user') {
     const plan = SUBSCRIPTION_PLANS[planId];
     if (!plan) throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Invalid plan code');
+
+    // No payment provider is integrated yet. In production only an admin may activate a paid
+    // plan; otherwise any user could upgrade themselves for free.
+    const isAdmin = actorRole === 'admin' || actorRole === 'super_admin';
+    if (plan.monthlyPriceUsd > 0 && env.NODE_ENV === 'production' && !isAdmin) {
+      throw new AppError(
+        402,
+        ERROR_CODES.FORBIDDEN,
+        'Paid plans cannot be activated online yet. Please contact support to upgrade.'
+      );
+    }
 
     const current = await this.getCurrentSubscription(userId);
     const now = new Date();

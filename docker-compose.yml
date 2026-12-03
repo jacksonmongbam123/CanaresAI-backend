@@ -1,16 +1,21 @@
+# Full local stack: API + background worker + MongoDB + Redis.
+# Run from the project root:  docker compose up --build
+# Note: MONGODB_URI and REDIS_URL below point at the bundled containers and override .env.
 services:
   api:
     build:
-      context: ..
-      dockerfile: backend/Dockerfile
+      context: .
+      dockerfile: Dockerfile
     ports:
       - "3000:3000"
     env_file:
-      - ../.env
+      - .env
     environment:
       NODE_ENV: production
       MONGODB_URI: mongodb://mongo:27017/smart_assistant_ai
       REDIS_URL: redis://redis:6379
+    volumes:
+      - app_data:/app/backend
     depends_on:
       mongo:
         condition: service_healthy
@@ -19,15 +24,17 @@ services:
 
   worker:
     build:
-      context: ..
-      dockerfile: backend/Dockerfile
-    command: ["node", "backend/src/workers/worker-manager.js"]
+      context: .
+      dockerfile: Dockerfile
+    command: ["node", "src/workers/worker-manager.js"]
     env_file:
-      - ../.env
+      - .env
     environment:
       NODE_ENV: production
       MONGODB_URI: mongodb://mongo:27017/smart_assistant_ai
       REDIS_URL: redis://redis:6379
+    volumes:
+      - app_data:/app/backend
     depends_on:
       mongo:
         condition: service_healthy
@@ -60,5 +67,6 @@ services:
       retries: 5
 
 volumes:
+  app_data:
   mongo_data:
   redis_data:

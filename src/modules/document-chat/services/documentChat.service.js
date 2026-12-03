@@ -41,12 +41,13 @@ function lexicalOverlapScore(query, text) {
 
 export const documentChatService = {
   async createChat(userId, input) {
+    const documentIds = [...new Set(input.documentIds.map(String))];
     const ownedDocs = await DocumentRepository.findMany({
       userId,
-      _id: { $in: input.documentIds },
+      _id: { $in: documentIds },
     });
 
-    if (ownedDocs.length !== input.documentIds.length) {
+    if (ownedDocs.length !== documentIds.length) {
       throw new AppError(
         403,
         ERROR_CODES.FORBIDDEN,
@@ -196,7 +197,7 @@ export const documentChatService = {
       chatId,
       userId,
       role: 'assistant',
-      content: aiRes.output,
+      content: String(aiRes.output || '').trim() || 'The assistant returned an empty answer. Please try rephrasing the question.',
       sources,
     });
 

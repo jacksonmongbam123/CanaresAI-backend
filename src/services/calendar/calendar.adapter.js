@@ -90,6 +90,10 @@ export const calendarAdapter = {
   async fetchGoogleEvents(params) {
     const url = new URL('https://www.googleapis.com/calendar/v3/calendars/primary/events');
     url.searchParams.set('singleEvents', 'false');
+    url.searchParams.set('maxResults', '250');
+    if (params.pageToken) {
+      url.searchParams.set('pageToken', params.pageToken);
+    }
     if (params.syncToken) {
       url.searchParams.set('syncToken', params.syncToken);
     } else {
@@ -101,8 +105,14 @@ export const calendarAdapter = {
       headers: { Authorization: `Bearer ${params.accessToken}` },
     });
 
+    if (res.status === 410) {
+      // The saved sync token has expired; the caller must start a full sync
+      const err = new AppError(409, ERROR_CODES.CONFLICT, 'Google Calendar sync token expired');
+      err.syncTokenExpired = true;
+      throw err;
+    }
     if (!res.ok) {
-      throw new AppError(res.status === 410 ? 409 : 502, ERROR_CODES.INTERNAL_ERROR, 'Google Calendar sync failed');
+      throw new AppError(502, ERROR_CODES.INTERNAL_ERROR, `Google Calendar sync failed (HTTP ${res.status})`);
     }
 
     return res.json();

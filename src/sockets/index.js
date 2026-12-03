@@ -18,7 +18,8 @@ export function initSocketServer(httpServer) {
     cors: {
       origin: (origin, callback) => {
         if (!origin) return callback(null, true);
-        if (allowedOrigins.includes(origin) || origin.startsWith('http://localhost:')) {
+        const isLocalDev = env.NODE_ENV !== 'production' && origin.startsWith('http://localhost:');
+        if (allowedOrigins.includes(origin) || isLocalDev) {
           return callback(null, true);
         }
         return callback(new Error('Origin not allowed by Socket.IO CORS policy'));

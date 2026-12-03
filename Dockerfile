@@ -1,12 +1,17 @@
-FROM node:22-alpine AS base
+FROM node:22-alpine
 WORKDIR /app
 
-COPY backend/package*.json ./
-RUN npm install --omit=dev
+COPY package*.json ./
+RUN npm ci --omit=dev
 
-COPY backend ./backend
+COPY config ./config
+COPY src ./src
+
+# Local file storage and the standalone data store live under /app/backend
+RUN mkdir -p /app/backend && chown -R node:node /app/backend
+USER node
 
 ENV NODE_ENV=production
 EXPOSE 3000
 
-CMD ["node", "backend/src/server.js"]
+CMD ["node", "src/server.js"]

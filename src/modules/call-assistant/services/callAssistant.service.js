@@ -123,8 +123,10 @@ export const callAssistantService = {
           reason: `Action "${proposed}" is not permitted by the user's deterministic call allowlist.`,
         };
       } else if (proposed === 'check_calendar_availability') {
-        const targetDate =
-          aiRes.output.entities?.requestedDate || new Date().toISOString().slice(0, 10);
+        const requestedDate = String(aiRes.output.entities?.requestedDate || '');
+        const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)
+          ? requestedDate
+          : new Date().toISOString().slice(0, 10);
         const availability = await calendarService.checkAvailability(userId, targetDate);
         actionPolicyResult = {
           status: 'executed',

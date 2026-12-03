@@ -45,22 +45,51 @@ export async function processCalendarSyncJob(data) {
       );
     }
 
-    const remote = await calendarAdapter.fetchGoogleEvents({
-      accessToken,
-      syncToken: conn.syncToken,
-    });
+    // Google returns events in pages; the next sync token only arrives with the last page
+    let syncToken = conn.syncToken || null;
+    let pageToken;
+    let nextSyncToken = null;
+    const items = [];
+    for (let page = 0; page < 40; page++) {
+      let remote;
+      try {
+        remote = await calendarAdapter.fetchGoogleEvents({ accessToken, syncToken, pageToken });
+      } catch (err) {
+        if (err?.syncTokenExpired && syncToken) {
+          // Expired sync token: forget it and pull everything again
+          syncToken = null;
+          pageToken = undefined;
+          items.length = 0;
+          continue;
+        }
+        throw err;
+      }
+      items.push(...(remote.items || []));
+      nextSyncToken = remote.nextSyncToken ?? nextSyncToken;
+      pageToken = remote.nextPageToken;
+      if (!pageToken) break;
+    }
 
     let pulled = 0;
-    for (const item of remote.items || []) {
-      const startIso = item.start?.dateTime || item.start?.date;
-      const endIso = item.end?.dateTime || item.end?.date;
-      if (!startIso || !endIso) continue;
-
+    for (const item of items) {
       const existing = await CalendarEventRepository.findOne({
         userId,
         source: 'google',
         externalEventId: item.id,
       });
+
+      // Deleted events arrive with only an id and status: mark the local copy cancelled
+      if (item.status === 'cancelled') {
+        if (existing) {
+          await CalendarEventRepository.updateOne({ _id: existing._id, userId }, { status: 'cancelled' });
+          pulled++;
+        }
+        continue;
+      }
+
+      const startIso = item.start?.dateTime || item.start?.date;
+      const endIso = item.end?.dateTime || item.end?.date;
+      if (!startIso || !endIso) continue;
 
       const payload = {
         userId,
@@ -73,7 +102,7 @@ export async function processCalendarSyncJob(data) {
         externalEventId: item.id,
         recurrenceRule: item.recurrence?.[0] ?? null,
         exceptions: [],
-        status: item.status === 'cancelled' ? 'cancelled' : 'confirmed',
+        status: 'confirmed',
       };
 
       if (existing) {
@@ -87,7 +116,7 @@ export async function processCalendarSyncJob(data) {
     await CalendarConnectionRepository.updateOne(
       { _id: connectionId, userId },
       {
-        syncToken: remote.nextSyncToken ?? conn.syncToken,
+        syncToken: nextSyncToken ?? syncToken,
         lastSyncedAt: new Date().toISOString(),
       }
     );
