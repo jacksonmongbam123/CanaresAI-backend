@@ -1,0 +1,41 @@
+import http from 'node:http';
+import { connectDatabase, disconnectDatabase } from '../config/database.js';
+import { env } from '../config/env.js';
+import { connectRedis, disconnectRedis } from '../config/redis.js';
+import { createBackendApp } from './app.js';
+import { initSocketServer } from './sockets/index.js';
+import { logger } from './utils/logger.js';
+import { startWorkers, stopWorkers } from './workers/worker-manager.js';
+
+async function bootstrap() {
+  await connectDatabase();
+  await connectRedis();
+
+  const app = createBackendApp();
+  const httpServer = http.createServer(app);
+  initSocketServer(httpServer);
+
+  await startWorkers();
+
+  httpServer.listen(env.PORT, '0.0.0.0', () => {
+    logger.info(`My Smart Assistant AI backend listening on port ${env.PORT}`);
+  });
+
+  const shutdown = async () => {
+    logger.info('Shutting down backend gracefully');
+    await stopWorkers();
+    await disconnectRedis();
+    await disconnectDatabase();
+    httpServer.close(() => process.exit(0));
+  };
+
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+}
+
+bootstrap().catch((err) => {
+  logger.error('Backend bootstrap failed', {
+    error: err instanceof Error ? err.message : String(err),
+  });
+  process.exit(1);
+});
