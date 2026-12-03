@@ -1,0 +1,95 @@
+import { Worker } from 'bullmq';
+import { getRedisConnection, isRedisReady } from '../../config/redis.js';
+import { QUEUES } from '../constants/events.js';
+import { remindersService } from '../modules/reminders/services/reminders.service.js';
+import { registerInProcessHandler } from '../queues/producers/job.producer.js';
+import { logger } from '../utils/logger.js';
+import { processCallAnalysisJob } from './call-analysis.worker.js';
+import { processCalendarSyncJob } from './calendar-sync.worker.js';
+import { processDocumentJob } from './document.worker.js';
+import { processEmbeddingJob } from './embedding.worker.js';
+import { processNotificationJob } from './notification.worker.js';
+import { processOcrJob } from './ocr.worker.js';
+import { processReminderJob } from './reminder.worker.js';
+
+const activeWorkers = [];
+
+const WORKER_REGISTRY = [
+  { queue: QUEUES.AI_CALL, concurrency: 4, handler: processCallAnalysisJob },
+  { queue: QUEUES.DOCUMENT, concurrency: 3, handler: processDocumentJob },
+  { queue: QUEUES.EMBEDDING, concurrency: 3, handler: processEmbeddingJob },
+  { queue: QUEUES.OCR, concurrency: 4, handler: processOcrJob },
+  { queue: QUEUES.REMINDER, concurrency: 6, handler: processReminderJob },
+  { queue: QUEUES.NOTIFICATION, concurrency: 8, handler: processNotificationJob },
+  { queue: QUEUES.CALENDAR_SYNC, concurrency: 3, handler: processCalendarSyncJob },
+];
+
+export async function startWorkers() {
+  // Always register in-process handlers so standalone mode without Redis executes background jobs
+  for (const entry of WORKER_REGISTRY) {
+    registerInProcessHandler(entry.queue, entry.handler);
+  }
+
+  if (isRedisReady()) {
+    const connection = getRedisConnection();
+    if (connection) {
+      for (const entry of WORKER_REGISTRY) {
+        const worker = new Worker(
+          entry.queue,
+          async (job) => {
+            await entry.handler(job.data);
+          },
+          {
+            connection,
+            concurrency: entry.concurrency,
+          }
+        );
+
+        worker.on('failed', (job, err) => {
+          logger.error('BullMQ worker job failed', {
+            queue: entry.queue,
+            jobId: job?.id,
+            error: err.message,
+          });
+        });
+
+        activeWorkers.push(worker);
+      }
+      logger.info('Started BullMQ worker processes', { count: activeWorkers.length });
+    }
+  } else {
+    logger.info('Started in-process background worker handlers', { count: WORKER_REGISTRY.length });
+  }
+
+  // Rebuild any scheduled reminder jobs from persistent DB on startup
+  const rebuilt = await remindersService.rebuildScheduledJobsFromDb();
+  if (rebuilt > 0) {
+    logger.info('Rebuilt scheduled reminder jobs from database', { count: rebuilt });
+  }
+}
+
+export async function stopWorkers() {
+  await Promise.all(activeWorkers.map((w) => w.close().catch(() => {})));
+  activeWorkers.length = 0;
+}
+
+// Allow running as standalone worker process: `npm run backend:worker`
+const isDirectRun =
+  typeof process !== 'undefined' &&
+  process.argv[1] &&
+  process.argv[1].endsWith('worker-manager.js');
+
+if (isDirectRun) {
+  (async () => {
+    const { connectDatabase } = await import('../../config/database.js');
+    const { connectRedis } = await import('../../config/redis.js');
+    await connectDatabase();
+    await connectRedis();
+    await startWorkers();
+  })().catch((err) => {
+    logger.error('Standalone worker startup failed', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    process.exit(1);
+  });
+}
