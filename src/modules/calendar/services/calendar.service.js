@@ -92,7 +92,14 @@ export const calendarService = {
       throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Event endAt must be after startAt');
     }
 
-    const updated = await CalendarEventRepository.updateOne({ _id: eventId, userId }, updates);
+    const updated = await CalendarEventRepository.updateOne(
+      { _id: eventId, userId },
+      {
+        ...updates,
+        ...(updates.startAt ? { startAt: nextStart.toISOString() } : {}),
+        ...(updates.endAt ? { endAt: nextEnd.toISOString() } : {}),
+      }
+    );
     emitToUser(userId, SOCKET_EVENTS.CALENDAR_UPDATED, { action: 'updated', event: updated });
     return updated;
   },
@@ -133,13 +140,27 @@ export const calendarService = {
     }
 
     const tokens = await calendarAdapter.exchangeGoogleCode(code);
-    const encryptedRefreshToken = encryptSensitiveText(tokens.refreshToken || tokens.accessToken);
-    const expiresAt = new Date(Date.now() + tokens.expiresIn * 1000).toISOString();
+    const expiresAt = new Date(Date.now() + (Number(tokens.expiresIn) || 3600) * 1000).toISOString();
 
     const existing = await CalendarConnectionRepository.findOne({
       userId: payload.sub,
       provider: 'google',
     });
+
+    // Google only returns a refresh token on first consent. Keep the stored one on a
+    // reconnect; an access token must never be saved in its place because it cannot refresh.
+    let encryptedRefreshToken;
+    if (tokens.refreshToken) {
+      encryptedRefreshToken = encryptSensitiveText(tokens.refreshToken);
+    } else if (existing?.encryptedRefreshToken) {
+      encryptedRefreshToken = existing.encryptedRefreshToken;
+    } else {
+      throw new AppError(
+        400,
+        ERROR_CODES.VALIDATION_ERROR,
+        'Google did not return a refresh token. Remove this app under your Google account permissions, then connect again.'
+      );
+    }
 
     if (existing) {
       const updated = await CalendarConnectionRepository.updateOne(
@@ -186,7 +207,9 @@ export const calendarService = {
   },
 
   async checkAvailability(userId, dateIso) {
-    const dayStart = new Date(dateIso);
+    // The date can come from an AI-extracted value; fall back to today if it is not a real date
+    let dayStart = new Date(dateIso);
+    if (Number.isNaN(dayStart.getTime())) dayStart = new Date();
     dayStart.setUTCHours(0, 0, 0, 0);
     const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
 

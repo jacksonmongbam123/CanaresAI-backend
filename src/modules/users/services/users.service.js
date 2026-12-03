@@ -1,4 +1,5 @@
 import { AppError, ERROR_CODES } from '../../../constants/errors.js';
+import { generateRandomToken, hashPassword } from '../../../utils/crypto.js';
 import { auditService } from '../../../services/audit/audit.service.js';
 import { RefreshTokenRepository, SessionRepository, UserRepository } from '../../auth/auth.repository.js';
 import { CalendarEventRepository } from '../../calendar/calendar.repository.js';
@@ -82,7 +83,16 @@ export const usersService = {
 
   async deleteAccount(userId, requestId) {
     const now = new Date().toISOString();
-    await UserRepository.updateOne({ _id: userId }, { status: 'deleted' });
+    // Release the email address and personal details so the person can sign up again later
+    await UserRepository.updateOne(
+      { _id: userId },
+      {
+        status: 'deleted',
+        email: `deleted-${userId}@deleted.invalid`,
+        name: 'Deleted user',
+        passwordHash: await hashPassword(generateRandomToken(24)),
+      }
+    );
     await SessionRepository.updateMany({ userId, revokedAt: null }, { revokedAt: now });
     await RefreshTokenRepository.updateMany({ userId, revokedAt: null }, { revokedAt: now });
     await auditService.record({

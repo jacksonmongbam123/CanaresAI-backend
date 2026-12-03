@@ -1,4 +1,5 @@
 import { Type } from '@google/genai';
+import JSZip from 'jszip';
 import { QUEUES, SOCKET_EVENTS } from '../constants/events.js';
 import {
   DocumentAnalysisRepository,
@@ -23,6 +24,28 @@ const documentAnalysisSchema = {
   },
   required: ['summary', 'classification', 'keyTopics', 'entities', 'actionItems'],
 };
+
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+/** Word files are zip archives; the text is read directly because the AI model does not accept .docx input. */
+async function extractDocxText(buffer) {
+  const zip = await JSZip.loadAsync(buffer);
+  const entry = zip.file('word/document.xml');
+  if (!entry) throw new Error('The file is not a valid Word document');
+  const xml = await entry.async('string');
+  return xml
+    .replace(/<w:tab\b[^>]*\/>/g, '\t')
+    .replace(/<w:(br|cr)\b[^>]*\/>/g, '\n')
+    .replace(/<\/w:p>/g, '\n\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
 
 function splitIntoPages(text, charsPerPage = 3200) {
   const normalized = text.replace(/\r\n/g, '\n').trim();
@@ -53,6 +76,9 @@ export async function processDocumentJob(data) {
 
     if (doc.mimeType.startsWith('text/') || doc.mimeType === 'application/json') {
       fullText = buffer.toString('utf8');
+    } else if (doc.mimeType === DOCX_MIME) {
+      extractionMethod = 'docx_xml_text';
+      fullText = await extractDocxText(buffer);
     } else {
       extractionMethod = 'gemini_multimodal_extract';
       const extractRes = await aiGateway.generateText(
@@ -65,6 +91,10 @@ export async function processDocumentJob(data) {
         }
       );
       fullText = extractRes.output;
+    }
+
+    if (!String(fullText || '').trim()) {
+      throw new Error('No readable text was found in this file');
     }
 
     await DocumentPageRepository.deleteMany({ documentId, userId });

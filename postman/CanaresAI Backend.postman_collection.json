@@ -1,0 +1,2695 @@
+{
+  "info": {
+    "_postman_id": "c3784f80-f2f1-4ca4-a582-1690ff2969bc",
+    "name": "CanaresAI Backend (fixed build)",
+    "description": "All 78 endpoints of the fixed CanaresAI backend build under /api/v1, with sample bodies. (The four unauthenticated /architecture source-code routes were removed in this build.)\n\nSet baseUrl, email and password in the collection variables, then run Register (or Login). Tokens and created ids are saved to collection variables automatically, so later requests work without copy and paste.\n\nNever store a real Twilio auth token in a shared copy of this collection.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('No server error', () => pm.expect(pm.response.code).to.be.below(500));"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000",
+      "type": "string"
+    },
+    {
+      "key": "email",
+      "value": "tester@example.com",
+      "type": "string"
+    },
+    {
+      "key": "password",
+      "value": "ChangeMe#12345",
+      "type": "string"
+    },
+    {
+      "key": "accessToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "refreshToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "otpCode",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "resetToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "userId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "contactId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "callId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "faqId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "documentId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "chatId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "ocrId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "eventId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "reminderId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "notificationId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "twilioAuthToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "twilioPhoneNumber",
+      "value": "+15550001000",
+      "type": "string"
+    },
+    {
+      "key": "callSid",
+      "value": "CA00000000000000000000000000000001",
+      "type": "string"
+    },
+    {
+      "key": "googleOAuthCode",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "googleOAuthState",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "System",
+      "item": [
+        {
+          "name": "Health check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "health"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Register",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "The first account registered becomes admin. Outside production the response includes verificationHint.otpCode, saved to {{otpCode}}. Returns 409 if the email already exists; run Login instead.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\",\n  \"name\": \"Test User\",\n  \"timezone\": \"Asia/Kolkata\",\n  \"locale\": \"en-IN\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let d = {}; try { d = pm.response.json().data || {}; } catch (e) {}",
+                  "const pick = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);",
+                  "for (const p of [\"accessToken\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('accessToken', String(v)); break; } }",
+                  "for (const p of [\"refreshToken\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('refreshToken', String(v)); break; } }",
+                  "for (const p of [\"user.id\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('userId', String(v)); break; } }",
+                  "for (const p of [\"verificationHint.otpCode\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('otpCode', String(v)); break; } }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify email",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/verify-email",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "verify-email"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"code\": \"{{otpCode}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Forgot password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/forgot-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "forgot-password"
+              ]
+            },
+            "description": "Outside production the response includes resetHint.token, saved to {{resetToken}}.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let d = {}; try { d = pm.response.json().data || {}; } catch (e) {}",
+                  "const pick = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);",
+                  "for (const p of [\"resetHint.token\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('resetToken', String(v)); break; } }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reset password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/reset-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "reset-password"
+              ]
+            },
+            "description": "Revokes every existing session for the user. Run Login again afterwards.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{resetToken}}\",\n  \"newPassword\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Saves accessToken and refreshToken to collection variables.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let d = {}; try { d = pm.response.json().data || {}; } catch (e) {}",
+                  "const pick = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);",
+                  "for (const p of [\"accessToken\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('accessToken', String(v)); break; } }",
+                  "for (const p of [\"refreshToken\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('refreshToken', String(v)); break; } }",
+                  "for (const p of [\"user.id\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('userId', String(v)); break; } }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Current user",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "me"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Refresh tokens",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/refresh",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "refresh"
+              ]
+            },
+            "description": "Each refresh token works once. Reusing an old one revokes the whole session.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let d = {}; try { d = pm.response.json().data || {}; } catch (e) {}",
+                  "const pick = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);",
+                  "for (const p of [\"accessToken\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('accessToken', String(v)); break; } }",
+                  "for (const p of [\"refreshToken\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('refreshToken', String(v)); break; } }"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Users",
+      "item": [
+        {
+          "name": "Get profile",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/profile",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "profile"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update profile",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/profile",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "profile"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Test User\",\n  \"timezone\": \"Asia/Kolkata\",\n  \"locale\": \"en-IN\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get settings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/settings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "settings"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update settings",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/settings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "settings"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"theme\": \"dark\",\n  \"aiVoicePersona\": \"Kore\",\n  \"recordingConsentDisclosure\": true,\n  \"dataRetentionDays\": 90,\n  \"defaultCalendarTimezone\": \"Asia/Kolkata\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Export my data",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/export",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "export"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Call settings",
+      "item": [
+        {
+          "name": "Get call settings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/call-settings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "call-settings"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update call settings",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/call-settings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "call-settings"
+              ]
+            },
+            "description": "assignedPhoneNumber must equal the Twilio number that receives calls, or the incoming webhook answers that the number is not configured.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assistantEnabled\": true,\n  \"assignedPhoneNumber\": \"{{twilioPhoneNumber}}\",\n  \"greetingMessage\": \"Thank you for calling. How can I help you today?\",\n  \"recordingConsentRequired\": true,\n  \"availabilityMode\": \"always_ai\",\n  \"fallbackNumber\": null,\n  \"allowedActions\": [\n    \"check_calendar_availability\",\n    \"take_message\",\n    \"create_reminder\",\n    \"answer_faq\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add FAQ",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/call-settings/faqs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "call-settings",
+                "faqs"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"What are your working hours?\",\n  \"answer\": \"We are open Monday to Saturday, 9 AM to 6 PM IST.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let d = {}; try { d = pm.response.json().data || {}; } catch (e) {}",
+                  "const pick = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);",
+                  "for (const p of [\"_id\", \"id\", \"faq._id\", \"faq.id\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('faqId', String(v)); break; } }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Evaluate caller intent",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/call-settings/assist-intent",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "call-settings",
+                "assist-intent"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"utterance\": \"Can I book a meeting tomorrow at 3 PM?\",\n  \"callerTimezone\": \"Asia/Kolkata\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete FAQ",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/call-settings/faqs/{{faqId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "call-settings",
+                "faqs",
+                "{{faqId}}"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Calls",
+      "item": [
+        {
+          "name": "List contacts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calls/contacts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calls",
+                "contacts"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create contact",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calls/contacts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calls",
+                "contacts"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Sample Contact\",\n  \"phoneNumber\": \"+911234567890\",\n  \"notes\": \"Sample contact for testing\",\n  \"vipRouting\": \"ai_handle\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let d = {}; try { d = pm.response.json().data || {}; } catch (e) {}",
+                  "const pick = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);",
+                  "for (const p of [\"_id\", \"id\", \"contact._id\", \"contact.id\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('contactId', String(v)); break; } }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Simulate inbound call",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calls/simulate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calls",
+                "simulate"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"callerNumber\": \"+911234567890\",\n  \"receiverNumber\": \"+15550001000\",\n  \"utterance\": \"Hello, I would like to know your working hours and leave a message.\",\n  \"durationSeconds\": 42\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let d = {}; try { d = pm.response.json().data || {}; } catch (e) {}",
+                  "const pick = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);",
+                  "for (const p of [\"_id\", \"id\", \"call._id\", \"call.id\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('callId', String(v)); break; } }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List calls",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calls",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calls"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get call",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calls/{{callId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calls",
+                "{{callId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get call transcript",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calls/{{callId}}/transcript",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calls",
+                "{{callId}}",
+                "transcript"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get call summary",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calls/{{callId}}/summary",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calls",
+                "{{callId}}",
+                "summary"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Re-run call summary",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calls/{{callId}}/summarize",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calls",
+                "{{callId}}",
+                "summarize"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete contact",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calls/contacts/{{contactId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calls",
+                "contacts",
+                "{{contactId}}"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Twilio webhooks",
+      "item": [
+        {
+          "name": "Incoming call",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/webhooks/telephony/incoming",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "webhooks",
+                "telephony",
+                "incoming"
+              ]
+            },
+            "description": "Twilio calls this, not the app. The pre-request script adds X-Twilio-Signature when the twilioAuthToken collection variable is set; it must match TWILIO_AUTH_TOKEN on the server. With no token on the server and NODE_ENV not production, the signature is skipped. Responds with TwiML XML.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "CallSid",
+                  "value": "{{callSid}}",
+                  "type": "text"
+                },
+                {
+                  "key": "To",
+                  "value": "{{twilioPhoneNumber}}",
+                  "type": "text"
+                },
+                {
+                  "key": "From",
+                  "value": "+911234567890",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Signs the request the way Twilio does, if twilioAuthToken is set on the collection.",
+                  "const CryptoJS = require('crypto-js');",
+                  "const token = pm.collectionVariables.get('twilioAuthToken');",
+                  "if (token) {",
+                  "  const url = pm.variables.replaceIn(pm.request.url.toString());",
+                  "  const params = {};",
+                  "  pm.request.body.urlencoded.each(p => { if (!p.disabled) params[p.key] = pm.variables.replaceIn(p.value); });",
+                  "  let data = url;",
+                  "  Object.keys(params).sort().forEach(k => { data += k + params[k]; });",
+                  "  pm.request.headers.upsert({ key: 'X-Twilio-Signature', value: CryptoJS.HmacSHA1(data, token).toString(CryptoJS.enc.Base64) });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Call status",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/webhooks/telephony/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "webhooks",
+                "telephony",
+                "status"
+              ]
+            },
+            "description": "Twilio calls this, not the app. The pre-request script adds X-Twilio-Signature when the twilioAuthToken collection variable is set; it must match TWILIO_AUTH_TOKEN on the server. With no token on the server and NODE_ENV not production, the signature is skipped.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "CallSid",
+                  "value": "{{callSid}}",
+                  "type": "text"
+                },
+                {
+                  "key": "CallStatus",
+                  "value": "completed",
+                  "type": "text"
+                },
+                {
+                  "key": "CallDuration",
+                  "value": "42",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Signs the request the way Twilio does, if twilioAuthToken is set on the collection.",
+                  "const CryptoJS = require('crypto-js');",
+                  "const token = pm.collectionVariables.get('twilioAuthToken');",
+                  "if (token) {",
+                  "  const url = pm.variables.replaceIn(pm.request.url.toString());",
+                  "  const params = {};",
+                  "  pm.request.body.urlencoded.each(p => { if (!p.disabled) params[p.key] = pm.variables.replaceIn(p.value); });",
+                  "  let data = url;",
+                  "  Object.keys(params).sort().forEach(k => { data += k + params[k]; });",
+                  "  pm.request.headers.upsert({ key: 'X-Twilio-Signature', value: CryptoJS.HmacSHA1(data, token).toString(CryptoJS.enc.Base64) });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Recording ready",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/webhooks/telephony/recording",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "webhooks",
+                "telephony",
+                "recording"
+              ]
+            },
+            "description": "Twilio calls this, not the app. The pre-request script adds X-Twilio-Signature when the twilioAuthToken collection variable is set; it must match TWILIO_AUTH_TOKEN on the server. With no token on the server and NODE_ENV not production, the signature is skipped.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "CallSid",
+                  "value": "{{callSid}}",
+                  "type": "text"
+                },
+                {
+                  "key": "RecordingUrl",
+                  "value": "https://api.twilio.com/2010-04-01/Accounts/ACxxxxxxxx/Recordings/RExxxxxxxx",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Signs the request the way Twilio does, if twilioAuthToken is set on the collection.",
+                  "const CryptoJS = require('crypto-js');",
+                  "const token = pm.collectionVariables.get('twilioAuthToken');",
+                  "if (token) {",
+                  "  const url = pm.variables.replaceIn(pm.request.url.toString());",
+                  "  const params = {};",
+                  "  pm.request.body.urlencoded.each(p => { if (!p.disabled) params[p.key] = pm.variables.replaceIn(p.value); });",
+                  "  let data = url;",
+                  "  Object.keys(params).sort().forEach(k => { data += k + params[k]; });",
+                  "  pm.request.headers.upsert({ key: 'X-Twilio-Signature', value: CryptoJS.HmacSHA1(data, token).toString(CryptoJS.enc.Base64) });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Transcription ready",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/webhooks/telephony/transcription",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "webhooks",
+                "telephony",
+                "transcription"
+              ]
+            },
+            "description": "Twilio calls this, not the app. The pre-request script adds X-Twilio-Signature when the twilioAuthToken collection variable is set; it must match TWILIO_AUTH_TOKEN on the server. With no token on the server and NODE_ENV not production, the signature is skipped.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "CallSid",
+                  "value": "{{callSid}}",
+                  "type": "text"
+                },
+                {
+                  "key": "TranscriptionText",
+                  "value": "Hello, please call me back about the quotation.",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Signs the request the way Twilio does, if twilioAuthToken is set on the collection.",
+                  "const CryptoJS = require('crypto-js');",
+                  "const token = pm.collectionVariables.get('twilioAuthToken');",
+                  "if (token) {",
+                  "  const url = pm.variables.replaceIn(pm.request.url.toString());",
+                  "  const params = {};",
+                  "  pm.request.body.urlencoded.each(p => { if (!p.disabled) params[p.key] = pm.variables.replaceIn(p.value); });",
+                  "  let data = url;",
+                  "  Object.keys(params).sort().forEach(k => { data += k + params[k]; });",
+                  "  pm.request.headers.upsert({ key: 'X-Twilio-Signature', value: CryptoJS.HmacSHA1(data, token).toString(CryptoJS.enc.Base64) });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Documents",
+      "item": [
+        {
+          "name": "Upload document (text as JSON)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/documents/upload",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                "upload"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Sample note.txt\",\n  \"content\": \"Sample document text. Canares supplies modular aluminium piping for compressed air.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let d = {}; try { d = pm.response.json().data || {}; } catch (e) {}",
+                  "const pick = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);",
+                  "for (const p of [\"_id\", \"id\", \"document._id\", \"document.id\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('documentId', String(v)); break; } }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Upload document (file)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/documents/upload",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                "upload"
+              ]
+            },
+            "description": "Choose a file in the Body tab first. Max 25 MB; PDF, TXT, MD, CSV, JSON, PNG, JPEG, WEBP or DOCX.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": []
+                },
+                {
+                  "key": "name",
+                  "value": "Sample upload",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let d = {}; try { d = pm.response.json().data || {}; } catch (e) {}",
+                  "const pick = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);",
+                  "for (const p of [\"_id\", \"id\", \"document._id\", \"document.id\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('documentId', String(v)); break; } }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List documents",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get document",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/documents/{{documentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                "{{documentId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get document status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/documents/{{documentId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                "{{documentId}}",
+                "status"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Analyze document",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/documents/{{documentId}}/analyze",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                "{{documentId}}",
+                "analyze"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get document summary",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/documents/{{documentId}}/summary",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                "{{documentId}}",
+                "summary"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Document chat",
+      "item": [
+        {
+          "name": "Create chat",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/document-chats",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "document-chats"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Sample chat\",\n  \"documentIds\": [\n    \"{{documentId}}\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let d = {}; try { d = pm.response.json().data || {}; } catch (e) {}",
+                  "const pick = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);",
+                  "for (const p of [\"_id\", \"id\", \"chat._id\", \"chat.id\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('chatId', String(v)); break; } }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List chats",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/document-chats",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "document-chats"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get chat",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/document-chats/{{chatId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "document-chats",
+                "{{chatId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Ask question",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/document-chats/{{chatId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "document-chats",
+                "{{chatId}}",
+                "messages"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"What does this document say about piping?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete chat",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/document-chats/{{chatId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "document-chats",
+                "{{chatId}}"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "OCR",
+      "item": [
+        {
+          "name": "Upload image (base64 as JSON)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ocr/upload",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ocr",
+                "upload"
+              ]
+            },
+            "description": "The sample is a 1x1 PNG, enough to exercise the endpoint. Replace base64Data with a real image to test extraction.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"originalName\": \"sample.png\",\n  \"mimeType\": \"image/png\",\n  \"base64Data\": \"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let d = {}; try { d = pm.response.json().data || {}; } catch (e) {}",
+                  "const pick = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);",
+                  "for (const p of [\"_id\", \"id\", \"job._id\", \"job.id\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('ocrId', String(v)); break; } }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Upload image (file)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ocr/upload",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ocr",
+                "upload"
+              ]
+            },
+            "description": "Choose an image in the Body tab first. Max 15 MB; PNG, JPEG, WEBP or GIF.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": []
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let d = {}; try { d = pm.response.json().data || {}; } catch (e) {}",
+                  "const pick = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);",
+                  "for (const p of [\"_id\", \"id\", \"job._id\", \"job.id\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('ocrId', String(v)); break; } }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List OCR jobs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ocr",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ocr"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get OCR job",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ocr/{{ocrId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ocr",
+                "{{ocrId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reprocess OCR job",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ocr/{{ocrId}}/reprocess",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ocr",
+                "{{ocrId}}",
+                "reprocess"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Review OCR result",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ocr/{{ocrId}}/review",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ocr",
+                "{{ocrId}}",
+                "review"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reviewStatus\": \"corrected\",\n  \"correctedText\": \"Corrected text goes here\",\n  \"correctedFields\": {\n    \"total\": \"1250.00\",\n    \"vendor\": \"Sample Vendor\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete OCR job",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ocr/{{ocrId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ocr",
+                "{{ocrId}}"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Calendar",
+      "item": [
+        {
+          "name": "List events",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calendar/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calendar",
+                "events"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create event",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calendar/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calendar",
+                "events"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Sample meeting\",\n  \"description\": \"Created from Postman\",\n  \"startAt\": \"2026-12-10T09:00:00Z\",\n  \"endAt\": \"2026-12-10T10:00:00Z\",\n  \"timezone\": \"Asia/Kolkata\",\n  \"recurrenceRule\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let d = {}; try { d = pm.response.json().data || {}; } catch (e) {}",
+                  "const pick = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);",
+                  "for (const p of [\"_id\", \"id\", \"event._id\", \"event.id\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('eventId', String(v)); break; } }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update event",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calendar/events/{{eventId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calendar",
+                "events",
+                "{{eventId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Sample meeting (updated)\",\n  \"description\": \"Updated from Postman\",\n  \"startAt\": \"2026-12-10T09:00:00Z\",\n  \"endAt\": \"2026-12-10T10:00:00Z\",\n  \"timezone\": \"Asia/Kolkata\",\n  \"recurrenceRule\": null,\n  \"status\": \"confirmed\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List calendar connections",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calendar/connections",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calendar",
+                "connections"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Start Google connect",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calendar/google/connect",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calendar",
+                "google",
+                "connect"
+              ]
+            },
+            "description": "Needs GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET and GOOGLE_OAUTH_REDIRECT_URI on the server."
+          },
+          "response": []
+        },
+        {
+          "name": "Google OAuth callback",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calendar/google/callback?code={{googleOAuthCode}}&state={{googleOAuthState}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calendar",
+                "google",
+                "callback"
+              ],
+              "query": [
+                {
+                  "key": "code",
+                  "value": "{{googleOAuthCode}}"
+                },
+                {
+                  "key": "state",
+                  "value": "{{googleOAuthState}}"
+                }
+              ]
+            },
+            "description": "Google calls this after consent. It only succeeds with a real code and state from the connect step.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Sync calendar",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calendar/sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calendar",
+                "sync"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete event",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calendar/events/{{eventId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calendar",
+                "events",
+                "{{eventId}}"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Reminders",
+      "item": [
+        {
+          "name": "List reminders",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reminders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reminders"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Parse reminder text",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reminders/parse",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reminders",
+                "parse"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Remind me to call the supplier tomorrow at 10 AM\",\n  \"timezone\": \"Asia/Kolkata\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create reminder",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reminders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reminders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Call the supplier\",\n  \"rawNaturalText\": \"Remind me to call the supplier tomorrow at 10 AM\",\n  \"scheduledAtUtc\": \"2026-12-10T04:30:00Z\",\n  \"timezone\": \"Asia/Kolkata\",\n  \"recurrenceRule\": \"none\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let d = {}; try { d = pm.response.json().data || {}; } catch (e) {}",
+                  "const pick = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);",
+                  "for (const p of [\"_id\", \"id\", \"reminder._id\", \"reminder.id\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('reminderId', String(v)); break; } }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get reminder",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reminders/{{reminderId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reminders",
+                "{{reminderId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update reminder",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reminders/{{reminderId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reminders",
+                "{{reminderId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Call the supplier (updated)\",\n  \"scheduledAtUtc\": \"2026-12-11T04:30:00Z\",\n  \"timezone\": \"Asia/Kolkata\",\n  \"recurrenceRule\": \"daily\",\n  \"status\": \"scheduled\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Complete reminder",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reminders/{{reminderId}}/complete",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reminders",
+                "{{reminderId}}",
+                "complete"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete reminder",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reminders/{{reminderId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reminders",
+                "{{reminderId}}"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Notifications",
+      "item": [
+        {
+          "name": "List notifications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let d = {}; try { d = pm.response.json().data || {}; } catch (e) {}",
+                  "const pick = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);",
+                  "for (const p of [\"notifications.0._id\", \"notifications.0.id\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('notificationId', String(v)); break; } }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mark notification read",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/{{notificationId}}/read",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "{{notificationId}}",
+                "read"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get notification preferences",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/preferences",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "preferences"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update notification preferences",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/preferences",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "preferences"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"inAppEnabled\": true,\n  \"emailEnabled\": true,\n  \"pushEnabled\": false,\n  \"quietHoursStart\": \"22:00\",\n  \"quietHoursEnd\": \"07:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Subscriptions",
+      "item": [
+        {
+          "name": "List plans",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/subscriptions/plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "subscriptions",
+                "plans"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get current subscription",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/subscriptions/current",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "subscriptions",
+                "current"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Change plan",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/subscriptions/change-plan",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "subscriptions",
+                "change-plan"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"pro\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Admin",
+      "item": [
+        {
+          "name": "Metrics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/metrics",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "metrics"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List users",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "users"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update user status or role",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/users/{{userId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "users",
+                "{{userId}}"
+              ]
+            },
+            "description": "{{userId}} defaults to your own account. Change it before suspending or demoting anyone, or you will lock yourself out.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"active\",\n  \"role\": \"admin\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Audit logs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/audit-logs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "audit-logs"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Webhook events",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/webhook-events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "webhook-events"
+              ]
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Needs an account with the admin role. The first account registered on a fresh database is admin."
+    },
+    {
+      "name": "Cleanup (run last)",
+      "item": [
+        {
+          "name": "Delete document",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/documents/{{documentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                "{{documentId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Revokes the current session."
+          },
+          "response": []
+        },
+        {
+          "name": "Login again",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Logout ended the session, so a fresh one is needed to delete the account.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let d = {}; try { d = pm.response.json().data || {}; } catch (e) {}",
+                  "const pick = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);",
+                  "for (const p of [\"accessToken\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('accessToken', String(v)); break; } }",
+                  "for (const p of [\"refreshToken\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('refreshToken', String(v)); break; } }",
+                  "for (const p of [\"user.id\"]) { const v = pick(d, p); if (v) { pm.collectionVariables.set('userId', String(v)); break; } }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete account",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/account",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "account"
+              ]
+            },
+            "description": "Deletes the logged-in test account and frees its email address, so the whole collection can be run again from Register. Skip this to keep the account."
+          },
+          "response": []
+        }
+      ],
+      "description": "Kept apart so a full run does not break earlier requests."
+    }
+  ]
+}

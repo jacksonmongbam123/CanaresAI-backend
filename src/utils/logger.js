@@ -29,6 +29,8 @@ function redactObject(value, depth = 0) {
 }
 
 function writeLog(level, message, meta) {
+  // LOG_LEVEL=silent keeps automated test output readable
+  if (process.env.LOG_LEVEL === 'silent') return;
   const entry = {
     timestamp: new Date().toISOString(),
     level,

@@ -3,7 +3,9 @@ import {
   NotificationPreferenceRepository,
   NotificationRepository,
 } from '../../modules/notifications/notifications.repository.js';
-import { SOCKET_EVENTS } from '../../constants/events.js';
+import { QUEUES, SOCKET_EVENTS } from '../../constants/events.js';
+import { enqueueJob } from '../../queues/producers/job.producer.js';
+import { isMailConfigured } from './mailer.js';
 import { emitToUser } from '../../sockets/events.js';
 import { logger } from '../../utils/logger.js';
 
@@ -15,29 +17,45 @@ export const notificationService = {
     });
     if (existing) return;
 
-    const notification = await NotificationRepository.create({
-      userId: params.userId,
-      type: params.type,
-      title: params.title,
-      body: params.body,
-      readAt: null,
-      idempotencyKey: params.idempotencyKey,
-      metadata: params.metadata ?? {},
-    });
+    let notification;
+    try {
+      notification = await NotificationRepository.create({
+        userId: params.userId,
+        type: params.type,
+        title: params.title,
+        body: params.body,
+        readAt: null,
+        idempotencyKey: params.idempotencyKey,
+        metadata: params.metadata ?? {},
+      });
+    } catch (err) {
+      // Two workers raced on the same idempotency key: the other one already delivered it
+      if (err?.code === 11000) return;
+      throw err;
+    }
 
     const prefs = await NotificationPreferenceRepository.findOne({ userId: params.userId });
     const channels = ['in_app'];
-    if (prefs?.emailEnabled) channels.push('email');
+    // Email is only queued when an SMTP server is configured, so deliveries never sit "queued" forever
+    if (prefs?.emailEnabled && isMailConfigured()) channels.push('email');
     if (prefs?.pushEnabled) channels.push('push');
 
     for (const channel of channels) {
-      await NotificationDeliveryRepository.create({
+      const delivery = await NotificationDeliveryRepository.create({
         userId: params.userId,
         notificationId: String(notification._id),
         channel,
         status: channel === 'in_app' ? 'delivered' : 'queued',
         deliveredAt: channel === 'in_app' ? new Date().toISOString() : null,
       });
+      if (channel === 'email') {
+        await enqueueJob(
+          QUEUES.NOTIFICATION,
+          'send-notification-email',
+          { deliveryId: String(delivery._id) },
+          { jobId: `notif-email-${String(delivery._id)}` }
+        );
+      }
     }
 
     emitToUser(params.userId, SOCKET_EVENTS.NOTIFICATION_NEW, notification);

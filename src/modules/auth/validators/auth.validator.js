@@ -1,10 +1,11 @@
 import { z } from 'zod';
+import { timezoneSchema } from '../../../utils/timezone.js';
 
 export const registerSchema = z.object({
   email: z.string().email().max(255),
   password: z.string().min(8).max(128),
   name: z.string().min(2).max(100),
-  timezone: z.string().min(1).max(64).optional().default('UTC'),
+  timezone: timezoneSchema.optional().default('UTC'),
   locale: z.string().min(2).max(16).optional().default('en-US'),
 });
 

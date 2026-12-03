@@ -1,11 +1,12 @@
 import { z } from 'zod';
+import { timezoneSchema } from '../../../utils/timezone.js';
 
 export const createEventSchema = z.object({
   title: z.string().min(1).max(200),
   description: z.string().max(2000).optional().default(''),
   startAt: z.string().datetime(),
   endAt: z.string().datetime(),
-  timezone: z.string().min(1).max(64).optional().default('UTC'),
+  timezone: timezoneSchema.optional().default('UTC'),
   recurrenceRule: z.string().max(200).nullable().optional().default(null),
 });
 
@@ -14,7 +15,7 @@ export const updateEventSchema = z.object({
   description: z.string().max(2000).optional(),
   startAt: z.string().datetime().optional(),
   endAt: z.string().datetime().optional(),
-  timezone: z.string().min(1).max(64).optional(),
+  timezone: timezoneSchema.optional(),
   recurrenceRule: z.string().max(200).nullable().optional(),
   status: z.enum(['confirmed', 'cancelled']).optional(),
 });

@@ -161,7 +161,7 @@ export const geminiAdapter = {
   async transcribeAudio(audioBase64, mimeType, _options = {}) {
     const start = Date.now();
     const ai = getGeminiClient();
-    const model = 'gemini-3.5-transcribe';
+    const model = env.AI_TRANSCRIBE_MODEL || env.AI_DEFAULT_TEXT_MODEL || 'gemini-4-hydrogen';
 
     try {
       const response = await ai.models.generateContent({

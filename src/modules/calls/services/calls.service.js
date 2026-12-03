@@ -15,6 +15,29 @@ import {
   CallTranscriptRepository,
 } from '../calls.repository.js';
 
+const LATEST_SUMMARY = { sort: { analysisVersion: -1 } };
+
+/** One transcript per call: later text (recording transcription, provider callback) replaces earlier text. */
+export async function upsertCallTranscript(call, text, turns) {
+  const callId = String(call._id);
+  const fields = {
+    language: 'en',
+    rawText: text,
+    cleanedText: text,
+    turns: turns ?? [{ speaker: 'caller', text, timestampSeconds: 0 }],
+  };
+  const existing = await CallTranscriptRepository.findOne({ callId });
+  const transcript = existing
+    ? await CallTranscriptRepository.updateOne({ _id: existing._id }, fields)
+    : await CallTranscriptRepository.create({ userId: call.userId, callId, ...fields });
+  await CallRepository.updateOne({ _id: call._id }, { transcriptId: String(transcript._id) });
+  return transcript;
+}
+
+function webhookUrl(requestUrl, name) {
+  return new URL(`/api/v1/webhooks/telephony/${name}`, requestUrl).toString();
+}
+
 export const callsService = {
   async listCalls(userId) {
     return CallRepository.findMany({ userId }, { sort: { startedAt: -1 }, limit: 100 });
@@ -26,7 +49,7 @@ export const callsService = {
 
     const [transcript, summary, events] = await Promise.all([
       CallTranscriptRepository.findOne({ callId, userId }),
-      CallSummaryRepository.findOne({ callId, userId }),
+      CallSummaryRepository.findOne({ callId, userId }, LATEST_SUMMARY),
       CallEventRepository.findMany({ callId, userId }, { sort: { occurredAt: 1 } }),
     ]);
 
@@ -42,7 +65,8 @@ export const callsService = {
   async getSummary(userId, callId) {
     const call = await CallRepository.findOne({ _id: callId, userId });
     if (!call) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Call record not found');
-    return CallSummaryRepository.findOne({ callId, userId });
+    // Re-running the analysis adds a new version; always return the newest one
+    return CallSummaryRepository.findOne({ callId, userId }, LATEST_SUMMARY);
   },
 
   async rerunSummary(userId, callId, requestId) {
@@ -122,7 +146,7 @@ export const callsService = {
       cleanedText: input.utterance,
       turns: [
         { speaker: 'caller', text: input.utterance, timestampSeconds: 2 },
-        { speaker: 'assistant', text: smartAssist.responseText, timestampSeconds: 6 },
+        { speaker: 'assistant', text: smartAssist.responseText || '(no reply)', timestampSeconds: 6 },
       ],
     });
 
@@ -202,6 +226,27 @@ export const callsService = {
       };
     }
 
+    // Per-contact routing and the on/off switch from the call settings
+    const contact = await CallContactRepository.findOne({
+      userId: matchedSettings.userId,
+      phoneNumber: callerNumber,
+    });
+    if (contact?.vipRouting === 'block') {
+      return { deduplicated: false, twiml: telephonyAdapter.buildRejectTwiml() };
+    }
+    const assistantOff =
+      matchedSettings.assistantEnabled === false || matchedSettings.availabilityMode === 'disabled';
+    if (contact?.vipRouting === 'forward' || assistantOff) {
+      return {
+        deduplicated: false,
+        twiml: matchedSettings.fallbackNumber
+          ? telephonyAdapter.buildForwardTwiml(matchedSettings.fallbackNumber)
+          : telephonyAdapter.buildSayAndHangupTwiml(
+              'The person you are calling is not available right now. Please try again later.'
+            ),
+      };
+    }
+
     const call = await CallRepository.create({
       userId: matchedSettings.userId,
       provider: 'twilio',
@@ -225,7 +270,8 @@ export const callsService = {
       deduplicated: false,
       twiml: telephonyAdapter.buildVoiceGreetingTwiml(
         matchedSettings.greetingMessage,
-        matchedSettings.recordingConsentRequired
+        matchedSettings.recordingConsentRequired,
+        webhookUrl(params.url, 'recording')
       ),
     };
   },
@@ -246,7 +292,7 @@ export const callsService = {
     const mappedStatus =
       rawStatus === 'completed'
         ? 'completed'
-        : rawStatus === 'failed' || rawStatus === 'busy' || rawStatus === 'no-answer'
+        : ['failed', 'busy', 'no-answer', 'canceled'].includes(rawStatus)
           ? 'failed'
           : rawStatus === 'ringing'
             ? 'ringing'
@@ -292,9 +338,15 @@ export const callsService = {
     const recordingUrl = String(params.payload.RecordingUrl || '');
     const call = await CallRepository.findOne({ providerCallId: callSid });
     if (call && recordingUrl) {
-      await CallRepository.updateOne(
-        { _id: call._id },
-        { recordingStorageKey: `recordings/${call.userId}/${callSid}.wav` }
+      if (!telephonyAdapter.isAllowedRecordingUrl(recordingUrl)) {
+        throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'RecordingUrl is not a Twilio address');
+      }
+      // The worker downloads and stores the audio, transcribes it, then summarises the call
+      await enqueueJob(
+        QUEUES.AI_CALL,
+        'transcribe-recording',
+        { callId: String(call._id), userId: String(call.userId), analysisVersion: 1, recordingUrl },
+        { jobId: `call-rec-${callSid}` }
       );
     }
     return { acknowledged: true };
@@ -315,15 +367,7 @@ export const callsService = {
     const text = String(params.payload.TranscriptionText || '');
     const call = await CallRepository.findOne({ providerCallId: callSid });
     if (call && text) {
-      const transcript = await CallTranscriptRepository.create({
-        userId: call.userId,
-        callId: String(call._id),
-        language: 'en',
-        rawText: text,
-        cleanedText: text,
-        turns: [{ speaker: 'caller', text, timestampSeconds: 0 }],
-      });
-      await CallRepository.updateOne({ _id: call._id }, { transcriptId: String(transcript._id) });
+      await upsertCallTranscript(call, text);
       await enqueueJob(QUEUES.AI_CALL, 'summarize-call', {
         callId: String(call._id),
         userId: call.userId,

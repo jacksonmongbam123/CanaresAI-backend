@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import mongoose from 'mongoose';
 import { isMongoConnected } from '../../config/database.js';
 
 const DATA_DIR = path.resolve(process.cwd(), 'backend', '.data');
@@ -85,6 +86,45 @@ function matchesFilter(doc, filter) {
   return true;
 }
 
+/**
+ * Mongoose runs with `sanitizeFilter: true`, which wraps every query operator in `$eq`.
+ * Filters reaching the repository are built by server code (request input is stripped of
+ * `$` keys by `sanitizeInputs`), so operator objects such as `{ $in: [...] }` are marked
+ * trusted here. Without this, `$in` / `$gte` queries match nothing on MongoDB.
+ */
+export function trustOperators(filter) {
+  if (!filter || typeof filter !== 'object') return filter;
+  const out = {};
+  for (const [key, value] of Object.entries(filter)) {
+    if ((key === '$or' || key === '$and') && Array.isArray(value)) {
+      out[key] = value.map(trustOperators);
+      continue;
+    }
+    const isPlainObject =
+      value !== null &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      Object.getPrototypeOf(value) === Object.prototype;
+    out[key] =
+      isPlainObject && Object.keys(value).some((k) => k.startsWith('$')) ? mongoose.trusted(value) : value;
+  }
+  return out;
+}
+
+function sortItems(items, sort) {
+  if (!sort) return items;
+  const entries = Object.entries(sort);
+  return [...items].sort((a, b) => {
+    for (const [field, dir] of entries) {
+      const av = a[field] ?? '';
+      const bv = b[field] ?? '';
+      if (av < bv) return -1 * dir;
+      if (av > bv) return 1 * dir;
+    }
+    return 0;
+  });
+}
+
 export class CollectionRepository {
   constructor(collectionName, mongooseModel) {
     this.collectionName = collectionName;
@@ -126,18 +166,21 @@ export class CollectionRepository {
     return found ? structuredClone(found) : null;
   }
 
-  async findOne(filter) {
+  async findOne(filter, options = {}) {
     if (isMongoConnected()) {
-      const doc = await this.mongooseModel.findOne(filter).lean();
+      let query = this.mongooseModel.findOne(trustOperators(filter));
+      if (options.sort) query = query.sort(options.sort);
+      const doc = await query.lean();
       return doc ?? null;
     }
-    const found = this.getBucket().find((item) => matchesFilter(item, filter));
+    const matches = this.getBucket().filter((item) => matchesFilter(item, filter));
+    const found = sortItems(matches, options.sort)[0];
     return found ? structuredClone(found) : null;
   }
 
   async findMany(filter = {}, options = {}) {
     if (isMongoConnected()) {
-      let query = this.mongooseModel.find(filter);
+      let query = this.mongooseModel.find(trustOperators(filter));
       if (options.sort) query = query.sort(options.sort);
       if (options.skip) query = query.skip(options.skip);
       if (options.limit) query = query.limit(options.limit);
@@ -145,18 +188,7 @@ export class CollectionRepository {
     }
 
     let items = this.getBucket().filter((item) => matchesFilter(item, filter));
-    if (options.sort) {
-      const entries = Object.entries(options.sort);
-      items = [...items].sort((a, b) => {
-        for (const [field, dir] of entries) {
-          const av = a[field] ?? '';
-          const bv = b[field] ?? '';
-          if (av < bv) return -1 * dir;
-          if (av > bv) return 1 * dir;
-        }
-        return 0;
-      });
-    }
+    items = sortItems(items, options.sort);
     const start = options.skip ?? 0;
     const end = options.limit ? start + options.limit : undefined;
     return items.slice(start, end).map((item) => structuredClone(item));
@@ -164,7 +196,7 @@ export class CollectionRepository {
 
   async count(filter = {}) {
     if (isMongoConnected()) {
-      return this.mongooseModel.countDocuments(filter);
+      return this.mongooseModel.countDocuments(trustOperators(filter));
     }
     return this.getBucket().filter((item) => matchesFilter(item, filter)).length;
   }
@@ -172,7 +204,7 @@ export class CollectionRepository {
   async updateOne(filter, update) {
     if (isMongoConnected()) {
       const doc = await this.mongooseModel
-        .findOneAndUpdate(filter, { ...update, updatedAt: new Date() }, { new: true })
+        .findOneAndUpdate(trustOperators(filter), { ...update, updatedAt: new Date() }, { returnDocument: 'after' })
         .lean();
       return doc ?? null;
     }
@@ -190,7 +222,7 @@ export class CollectionRepository {
 
   async updateMany(filter, update) {
     if (isMongoConnected()) {
-      const result = await this.mongooseModel.updateMany(filter, {
+      const result = await this.mongooseModel.updateMany(trustOperators(filter), {
         ...update,
         updatedAt: new Date(),
       });
@@ -212,7 +244,7 @@ export class CollectionRepository {
 
   async deleteOne(filter) {
     if (isMongoConnected()) {
-      const result = await this.mongooseModel.deleteOne(filter);
+      const result = await this.mongooseModel.deleteOne(trustOperators(filter));
       return (result.deletedCount ?? 0) > 0;
     }
     const bucket = this.getBucket();
@@ -225,7 +257,7 @@ export class CollectionRepository {
 
   async deleteMany(filter) {
     if (isMongoConnected()) {
-      const result = await this.mongooseModel.deleteMany(filter);
+      const result = await this.mongooseModel.deleteMany(trustOperators(filter));
       return result.deletedCount ?? 0;
     }
     const bucket = this.getBucket();

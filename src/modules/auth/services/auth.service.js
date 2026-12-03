@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { env } from '../../../../config/env.js';
 import { AppError, ERROR_CODES } from '../../../constants/errors.js';
 import { auditService } from '../../../services/audit/audit.service.js';
+import { sendMail } from '../../../services/email/mailer.js';
 import { generateRandomToken, hashPassword, sha256, verifyPassword } from '../../../utils/crypto.js';
 import {
   signAccessToken,
@@ -139,6 +140,13 @@ export const authService = {
       codeHash: sha256(otpCode),
       consumedAt: null,
       expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+    });
+
+    // Not awaited: a slow or missing mail server must not block sign-up
+    void sendMail({
+      to: normalizedEmail,
+      subject: 'Your verification code',
+      text: `Your verification code is ${otpCode}. It expires in 15 minutes.`,
     });
 
     const tokens = await issueSessionTokens(user, meta);
@@ -291,6 +299,17 @@ export const authService = {
       tokenHash: sha256(rawToken),
       consumedAt: null,
       expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+    });
+
+    void sendMail({
+      to: normalizedEmail,
+      subject: 'Reset your password',
+      text: [
+        'A password reset was requested for your account.',
+        `Reset link: ${env.APP_URL.replace(/\/+$/, '')}/reset-password?token=${rawToken}`,
+        `Reset code: ${rawToken}`,
+        'The link expires in 30 minutes. If you did not ask for this, you can ignore this email.',
+      ].join('\n\n'),
     });
 
     return {
