@@ -27,13 +27,20 @@ const paymentSchema = new Schema(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     subscriptionId: { type: Schema.Types.ObjectId, ref: 'Subscription', required: true },
-    amountUsd: { type: Number, required: true },
+    amountUsd: { type: Number, default: null },
+    // Amount charged in the smallest currency unit (paise for INR)
+    amountMinor: { type: Number, default: null },
     currency: { type: String, default: 'USD' },
+    planId: { type: String, default: null },
+    provider: { type: String, default: 'internal' },
     status: { type: String, enum: ['succeeded', 'pending', 'failed'], default: 'succeeded' },
+    providerOrderId: { type: String, default: null },
     providerPaymentId: { type: String, default: null },
+    failureReason: { type: String, default: null },
   },
   { timestamps: true }
 );
+paymentSchema.index({ providerOrderId: 1 });
 
 const usageLogSchema = new Schema(
   {

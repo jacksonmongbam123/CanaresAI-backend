@@ -3,6 +3,7 @@ export const SUBSCRIPTION_PLANS = {
     id: 'free',
     name: 'Starter',
     monthlyPriceUsd: 0,
+    monthlyPriceInr: 0,
     limits: {
       maxDocuments: 25,
       maxFileSizeBytes: 10 * 1024 * 1024,
@@ -17,6 +18,7 @@ export const SUBSCRIPTION_PLANS = {
     id: 'pro',
     name: 'Pro Assistant',
     monthlyPriceUsd: 29,
+    monthlyPriceInr: 2499,
     limits: {
       maxDocuments: 500,
       maxFileSizeBytes: 25 * 1024 * 1024,
@@ -31,6 +33,7 @@ export const SUBSCRIPTION_PLANS = {
     id: 'enterprise',
     name: 'Enterprise Operations',
     monthlyPriceUsd: 149,
+    monthlyPriceInr: 12499,
     limits: {
       maxDocuments: 10_000,
       maxFileSizeBytes: 50 * 1024 * 1024,

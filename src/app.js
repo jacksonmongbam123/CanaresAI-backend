@@ -21,6 +21,7 @@ import documentsRoutes from './modules/documents/documents.routes.js';
 import notificationsRoutes from './modules/notifications/notifications.routes.js';
 import ocrRoutes from './modules/ocr/ocr.routes.js';
 import remindersRoutes from './modules/reminders/reminders.routes.js';
+import razorpayWebhookRoutes from './modules/subscriptions/razorpayWebhook.routes.js';
 import subscriptionsRoutes from './modules/subscriptions/subscriptions.routes.js';
 import usersRoutes from './modules/users/users.routes.js';
 import { sendSuccess } from './utils/response.js';
@@ -60,9 +61,18 @@ export function createBackendApp() {
     })
   );
 
-  app.use(express.json({ limit: '15mb' }));
+  // Razorpay signs the exact bytes it sends, so keep the raw body for its webhook route
+  app.use(
+    express.json({
+      limit: '15mb',
+      verify: (req, _res, buf) => {
+        if (req.originalUrl.startsWith('/api/v1/webhooks/razorpay')) req.rawBody = buf;
+      },
+    })
+  );
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
   app.use(cookieParser());
+  app.use('/api/v1/webhooks/razorpay', razorpayWebhookRoutes);
   app.use('/api/v1', sanitizeInputs);
   app.use('/api/v1', apiRateLimiter);
 

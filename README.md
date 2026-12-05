@@ -31,6 +31,12 @@ docker compose up --build
 ```
 
 ## Optional integrations
+- **Razorpay (subscriptions):** set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` (use `rzp_test_` keys while
+  testing). Flow: `POST /api/v1/subscriptions/checkout {planId}` returns `{keyId, orderId, amount, currency}` for
+  Razorpay Checkout; after payment send the three `razorpay_*` fields to `POST /subscriptions/verify-payment`.
+  For a server-side safety net, add a Razorpay webhook to `<APP_URL>/api/v1/webhooks/razorpay`
+  (events `payment.captured`, `order.paid`, `payment.failed`) and set `RAZORPAY_WEBHOOK_SECRET`.
+  Plan prices in INR live in `src/constants/plans.js` (`monthlyPriceInr`).
 - **Email (SMTP):** set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM` to send
   verification codes, password-reset emails and notification emails. Left blank, no email is sent
   and, outside production, the codes are returned in the API response instead.

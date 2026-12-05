@@ -47,6 +47,11 @@ const envSchema = z.object({
   SMTP_USER: optionalString,
   SMTP_PASS: optionalString,
   SMTP_FROM: optionalString,
+  // Razorpay payments (subscriptions). Test keys start with rzp_test_, live keys with rzp_live_.
+  RAZORPAY_KEY_ID: optionalString,
+  RAZORPAY_KEY_SECRET: optionalString,
+  RAZORPAY_WEBHOOK_SECRET: optionalString,
+  RAZORPAY_API_BASE_URL: z.string().trim().default('https://api.razorpay.com/v1'),
   ADMIN_BOOTSTRAP_PASSCODE: optionalString,
 });
 
@@ -88,4 +93,5 @@ export const env = {
     raw.STORAGE_PROVIDER === 's3' && raw.S3_BUCKET && raw.S3_ACCESS_KEY_ID && raw.S3_SECRET_ACCESS_KEY
   ),
   HAS_SMTP: Boolean(raw.SMTP_HOST && raw.SMTP_FROM),
+  HAS_RAZORPAY: Boolean(raw.RAZORPAY_KEY_ID && raw.RAZORPAY_KEY_SECRET),
 };
