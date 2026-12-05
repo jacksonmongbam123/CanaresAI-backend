@@ -3,6 +3,9 @@ import { AppError, ERROR_CODES } from '../../../constants/errors.js';
 import { QUEUES } from '../../../constants/events.js';
 import { cancelScheduledJob, enqueueJob } from '../../../queues/producers/job.producer.js';
 import { aiGateway } from '../../../services/ai/ai.gateway.js';
+import { calendarAdapter } from '../../../services/calendar/calendar.adapter.js';
+import { logger } from '../../../utils/logger.js';
+import { getGoogleAccessToken } from '../../calendar/services/calendar.service.js';
 import { UserRepository } from '../../auth/auth.repository.js';
 import { subscriptionsService } from '../../subscriptions/services/subscriptions.service.js';
 import {
@@ -113,6 +116,91 @@ async function scheduleReminderJob(reminder) {
   );
 }
 
+/**
+ * A reminder is a point in time, but Google Calendar only stores spans, so a
+ * mirrored reminder becomes a short event.
+ */
+const MIRROR_MINUTES = 30;
+
+const RRULE_BY_RECURRENCE = {
+  daily: 'RRULE:FREQ=DAILY',
+  weekly: 'RRULE:FREQ=WEEKLY',
+  monthly: 'RRULE:FREQ=MONTHLY',
+};
+
+export function mirrorPayload(reminder) {
+  const start = new Date(reminder.scheduledAtUtc);
+  const end = new Date(start.getTime() + MIRROR_MINUTES * 60 * 1000);
+  const recurrence = RRULE_BY_RECURRENCE[reminder.recurrenceRule];
+  return {
+    summary: reminder.title,
+    description: 'Reminder from CanaresAI',
+    ...calendarAdapter.toGoogleEventTimes(start.toISOString(), end.toISOString(), reminder.timezone),
+    ...(recurrence ? { recurrence: [recurrence] } : {}),
+  };
+}
+
+/**
+ * Mirrors a reminder into Google Calendar so it shows on the user's other
+ * devices. Best-effort throughout: a user with no connection, or a Google
+ * outage, must never cost them the reminder itself.
+ */
+async function mirrorReminderToGoogle(userId, reminder) {
+  try {
+    const accessToken = await getGoogleAccessToken(userId);
+    if (!accessToken) return { mirrored: false, error: null };
+
+    const remote = await calendarAdapter.insertGoogleEvent({
+      accessToken,
+      event: mirrorPayload(reminder),
+    });
+    const updated = await ReminderRepository.updateOne(
+      { _id: reminder._id, userId },
+      { googleEventId: remote.id }
+    );
+    return { mirrored: true, error: null, reminder: updated ?? reminder };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    logger.warn('Failed to mirror reminder to Google Calendar', { userId, error: message });
+    return { mirrored: false, error: message };
+  }
+}
+
+async function updateMirroredReminder(userId, reminder) {
+  if (!reminder?.googleEventId) return;
+  try {
+    const accessToken = await getGoogleAccessToken(userId);
+    if (!accessToken) return;
+    await calendarAdapter.patchGoogleEvent({
+      accessToken,
+      externalEventId: reminder.googleEventId,
+      event: mirrorPayload(reminder),
+    });
+  } catch (err) {
+    logger.warn('Failed to update mirrored reminder on Google Calendar', {
+      userId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+async function removeMirroredReminder(userId, reminder) {
+  if (!reminder?.googleEventId) return;
+  try {
+    const accessToken = await getGoogleAccessToken(userId);
+    if (!accessToken) return;
+    await calendarAdapter.deleteGoogleEvent({
+      accessToken,
+      externalEventId: reminder.googleEventId,
+    });
+  } catch (err) {
+    logger.warn('Failed to remove mirrored reminder from Google Calendar', {
+      userId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 export const remindersService = {
   async parseNaturalLanguage(userId, text, timezoneOverride, requestId) {
     const user = await UserRepository.findById(userId);
@@ -177,7 +265,15 @@ export const remindersService = {
     });
 
     await scheduleReminderJob(reminder);
-    return reminder;
+
+    // Mirror into Google Calendar so the reminder is visible on the user's
+    // other devices, not only inside this app.
+    const mirror = await mirrorReminderToGoogle(userId, reminder);
+    return {
+      ...(mirror.reminder ?? reminder),
+      mirroredToGoogle: mirror.mirrored,
+      mirrorError: mirror.error,
+    };
   },
 
   async getOne(userId, reminderId) {
@@ -214,6 +310,20 @@ export const remindersService = {
     if (updated.status === 'scheduled') {
       await scheduleReminderJob(updated);
     }
+
+    if (updated.status === 'scheduled') {
+      if (updated.googleEventId) {
+        await updateMirroredReminder(userId, updated);
+      } else {
+        // No mirror yet (created before mirroring existed, or Google was
+        // unreachable at the time) — this is the chance to make one.
+        await mirrorReminderToGoogle(userId, updated);
+      }
+    } else {
+      // Cancelled or completed reminders should not linger on the calendar.
+      await removeMirroredReminder(userId, updated);
+    }
+
     return updated;
   },
 
@@ -222,10 +332,11 @@ export const remindersService = {
     if (!existing) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Reminder not found');
 
     await cancelReminderJob(existing);
+    await removeMirroredReminder(userId, existing);
 
     return ReminderRepository.updateOne(
       { _id: reminderId, userId },
-      { status: 'completed', completedAt: new Date().toISOString(), nextRunAt: null }
+      { status: 'completed', completedAt: new Date().toISOString(), nextRunAt: null, googleEventId: null }
     );
   },
 
@@ -234,6 +345,7 @@ export const remindersService = {
     if (!existing) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Reminder not found');
 
     await cancelReminderJob(existing);
+    await removeMirroredReminder(userId, existing);
 
     await ReminderOccurrenceRepository.deleteMany({ reminderId, userId });
     await ReminderRepository.deleteOne({ _id: reminderId, userId });

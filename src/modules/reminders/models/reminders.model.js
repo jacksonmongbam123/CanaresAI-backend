@@ -16,6 +16,8 @@ const reminderSchema = new Schema(
       index: true,
     },
     completedAt: { type: Date, default: null },
+    // Id of the Google Calendar event mirroring this reminder, when one exists
+    googleEventId: { type: String, default: null },
   },
   { timestamps: true }
 );

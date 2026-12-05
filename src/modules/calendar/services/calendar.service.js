@@ -22,7 +22,7 @@ function sanitizeConnection(conn) {
  * null when the user has no active Google connection. Writes to Google are
  * best-effort: a user with no connection still gets their local event.
  */
-async function getGoogleAccessToken(userId) {
+export async function getGoogleAccessToken(userId) {
   const conn = await CalendarConnectionRepository.findOne({ userId, provider: 'google', status: 'active' });
   if (!conn) return null;
 
