@@ -5,7 +5,8 @@ import { QUEUES, SOCKET_EVENTS } from '../../../constants/events.js';
 import { enqueueJob } from '../../../queues/producers/job.producer.js';
 import { calendarAdapter } from '../../../services/calendar/calendar.adapter.js';
 import { emitToUser } from '../../../sockets/events.js';
-import { encryptSensitiveText } from '../../../utils/crypto.js';
+import { decryptSensitiveText, encryptSensitiveText } from '../../../utils/crypto.js';
+import { logger } from '../../../utils/logger.js';
 import {
   CalendarConnectionRepository,
   CalendarEventRepository,
@@ -14,6 +15,32 @@ import {
 function sanitizeConnection(conn) {
   const { encryptedRefreshToken: _omitRefresh, accessToken: _omitAccess, ...safe } = conn;
   return safe;
+}
+
+/**
+ * An access token good for the next minute, refreshing it when needed, or
+ * null when the user has no active Google connection. Writes to Google are
+ * best-effort: a user with no connection still gets their local event.
+ */
+async function getGoogleAccessToken(userId) {
+  const conn = await CalendarConnectionRepository.findOne({ userId, provider: 'google', status: 'active' });
+  if (!conn) return null;
+
+  const expired =
+    !conn.accessTokenExpiresAt || new Date(conn.accessTokenExpiresAt).getTime() <= Date.now() + 60_000;
+  if (conn.accessToken && !expired) return conn.accessToken;
+
+  const refreshed = await calendarAdapter.refreshGoogleAccessToken(
+    decryptSensitiveText(conn.encryptedRefreshToken)
+  );
+  await CalendarConnectionRepository.updateOne(
+    { _id: conn._id, userId },
+    {
+      accessToken: refreshed.accessToken,
+      accessTokenExpiresAt: new Date(Date.now() + refreshed.expiresIn * 1000).toISOString(),
+    }
+  );
+  return refreshed.accessToken;
 }
 
 function findOverlappingEvents(candidateStart, candidateEnd, events, excludeEventId) {
@@ -55,7 +82,7 @@ export const calendarService = {
     const existingEvents = await CalendarEventRepository.findMany({ userId, status: 'confirmed' });
     const conflicts = findOverlappingEvents(start, end, existingEvents);
 
-    const created = await CalendarEventRepository.create({
+    let created = await CalendarEventRepository.create({
       userId,
       title: input.title,
       description: input.description ?? '',
@@ -69,10 +96,41 @@ export const calendarService = {
       status: 'confirmed',
     });
 
+    // Push to Google so the entry shows on the user's other devices. A
+    // failure here must not lose the event, so it is logged and reported
+    // rather than thrown.
+    let pushedToGoogle = false;
+    let pushError = null;
+    try {
+      const accessToken = await getGoogleAccessToken(userId);
+      if (accessToken) {
+        const remote = await calendarAdapter.insertGoogleEvent({
+          accessToken,
+          event: {
+            summary: input.title,
+            description: input.description ?? '',
+            ...calendarAdapter.toGoogleEventTimes(start.toISOString(), end.toISOString(), input.timezone),
+            ...(input.recurrenceRule ? { recurrence: [input.recurrenceRule] } : {}),
+          },
+        });
+        const updated = await CalendarEventRepository.updateOne(
+          { _id: created._id, userId },
+          { source: 'google', externalEventId: remote.id }
+        );
+        if (updated) created = updated;
+        pushedToGoogle = true;
+      }
+    } catch (err) {
+      pushError = err instanceof Error ? err.message : String(err);
+      logger.warn('Failed to push event to Google Calendar', { userId, error: pushError });
+    }
+
     emitToUser(userId, SOCKET_EVENTS.CALENDAR_UPDATED, { action: 'created', event: created });
 
     return {
       event: created,
+      pushedToGoogle,
+      pushError,
       conflicts: conflicts.map((c) => ({
         id: String(c._id),
         title: c.title,
@@ -100,13 +158,60 @@ export const calendarService = {
         ...(updates.endAt ? { endAt: nextEnd.toISOString() } : {}),
       }
     );
+
+    if (existing.externalEventId) {
+      try {
+        const accessToken = await getGoogleAccessToken(userId);
+        if (accessToken) {
+          await calendarAdapter.patchGoogleEvent({
+            accessToken,
+            externalEventId: existing.externalEventId,
+            event: {
+              ...(updates.title ? { summary: updates.title } : {}),
+              ...(updates.description !== undefined ? { description: updates.description } : {}),
+              ...calendarAdapter.toGoogleEventTimes(
+                nextStart.toISOString(),
+                nextEnd.toISOString(),
+                updates.timezone || existing.timezone
+              ),
+            },
+          });
+        }
+      } catch (err) {
+        logger.warn('Failed to update event on Google Calendar', {
+          userId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
     emitToUser(userId, SOCKET_EVENTS.CALENDAR_UPDATED, { action: 'updated', event: updated });
     return updated;
   },
 
   async deleteEvent(userId, eventId) {
+    // Read it first: once deleted locally the Google id is gone with it.
+    const existing = await CalendarEventRepository.findOne({ _id: eventId, userId });
+
     const deleted = await CalendarEventRepository.deleteOne({ _id: eventId, userId });
     if (!deleted) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Calendar event not found');
+
+    if (existing?.externalEventId) {
+      try {
+        const accessToken = await getGoogleAccessToken(userId);
+        if (accessToken) {
+          await calendarAdapter.deleteGoogleEvent({
+            accessToken,
+            externalEventId: existing.externalEventId,
+          });
+        }
+      } catch (err) {
+        logger.warn('Failed to delete event on Google Calendar', {
+          userId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
     emitToUser(userId, SOCKET_EVENTS.CALENDAR_UPDATED, { action: 'deleted', eventId });
     return { deleted: true, eventId };
   },

@@ -1,0 +1,251 @@
+From 9ae685df8128b682270461e9474dc6ee6f2c6842 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 04:26:58 -0800
+Subject: [PATCH] Push calendar events to Google, not just the local store
+
+---
+ .../calendar/services/calendar.service.js     | 109 +++++++++++++++++-
+ src/services/calendar/calendar.adapter.js     |  68 +++++++++++
+ 2 files changed, 175 insertions(+), 2 deletions(-)
+
+diff --git a/src/modules/calendar/services/calendar.service.js b/src/modules/calendar/services/calendar.service.js
+index 5bbd8d3..a774699 100644
+--- a/src/modules/calendar/services/calendar.service.js
++++ b/src/modules/calendar/services/calendar.service.js
+@@ -5,7 +5,8 @@ import { QUEUES, SOCKET_EVENTS } from '../../../constants/events.js';
+ import { enqueueJob } from '../../../queues/producers/job.producer.js';
+ import { calendarAdapter } from '../../../services/calendar/calendar.adapter.js';
+ import { emitToUser } from '../../../sockets/events.js';
+-import { encryptSensitiveText } from '../../../utils/crypto.js';
++import { decryptSensitiveText, encryptSensitiveText } from '../../../utils/crypto.js';
++import { logger } from '../../../utils/logger.js';
+ import {
+   CalendarConnectionRepository,
+   CalendarEventRepository,
+@@ -16,6 +17,32 @@ function sanitizeConnection(conn) {
+   return safe;
+ }
+ 
++/**
++ * An access token good for the next minute, refreshing it when needed, or
++ * null when the user has no active Google connection. Writes to Google are
++ * best-effort: a user with no connection still gets their local event.
++ */
++async function getGoogleAccessToken(userId) {
++  const conn = await CalendarConnectionRepository.findOne({ userId, provider: 'google', status: 'active' });
++  if (!conn) return null;
++
++  const expired =
++    !conn.accessTokenExpiresAt || new Date(conn.accessTokenExpiresAt).getTime() <= Date.now() + 60_000;
++  if (conn.accessToken && !expired) return conn.accessToken;
++
++  const refreshed = await calendarAdapter.refreshGoogleAccessToken(
++    decryptSensitiveText(conn.encryptedRefreshToken)
++  );
++  await CalendarConnectionRepository.updateOne(
++    { _id: conn._id, userId },
++    {
++      accessToken: refreshed.accessToken,
++      accessTokenExpiresAt: new Date(Date.now() + refreshed.expiresIn * 1000).toISOString(),
++    }
++  );
++  return refreshed.accessToken;
++}
++
+ function findOverlappingEvents(candidateStart, candidateEnd, events, excludeEventId) {
+   return events.filter((evt) => {
+     if (evt.status === 'cancelled') return false;
+@@ -55,7 +82,7 @@ export const calendarService = {
+     const existingEvents = await CalendarEventRepository.findMany({ userId, status: 'confirmed' });
+     const conflicts = findOverlappingEvents(start, end, existingEvents);
+ 
+-    const created = await CalendarEventRepository.create({
++    let created = await CalendarEventRepository.create({
+       userId,
+       title: input.title,
+       description: input.description ?? '',
+@@ -69,10 +96,41 @@ export const calendarService = {
+       status: 'confirmed',
+     });
+ 
++    // Push to Google so the entry shows on the user's other devices. A
++    // failure here must not lose the event, so it is logged and reported
++    // rather than thrown.
++    let pushedToGoogle = false;
++    let pushError = null;
++    try {
++      const accessToken = await getGoogleAccessToken(userId);
++      if (accessToken) {
++        const remote = await calendarAdapter.insertGoogleEvent({
++          accessToken,
++          event: {
++            summary: input.title,
++            description: input.description ?? '',
++            ...calendarAdapter.toGoogleEventTimes(start.toISOString(), end.toISOString(), input.timezone),
++            ...(input.recurrenceRule ? { recurrence: [input.recurrenceRule] } : {}),
++          },
++        });
++        const updated = await CalendarEventRepository.updateOne(
++          { _id: created._id, userId },
++          { source: 'google', externalEventId: remote.id }
++        );
++        if (updated) created = updated;
++        pushedToGoogle = true;
++      }
++    } catch (err) {
++      pushError = err instanceof Error ? err.message : String(err);
++      logger.warn('Failed to push event to Google Calendar', { userId, error: pushError });
++    }
++
+     emitToUser(userId, SOCKET_EVENTS.CALENDAR_UPDATED, { action: 'created', event: created });
+ 
+     return {
+       event: created,
++      pushedToGoogle,
++      pushError,
+       conflicts: conflicts.map((c) => ({
+         id: String(c._id),
+         title: c.title,
+@@ -100,13 +158,60 @@ export const calendarService = {
+         ...(updates.endAt ? { endAt: nextEnd.toISOString() } : {}),
+       }
+     );
++
++    if (existing.externalEventId) {
++      try {
++        const accessToken = await getGoogleAccessToken(userId);
++        if (accessToken) {
++          await calendarAdapter.patchGoogleEvent({
++            accessToken,
++            externalEventId: existing.externalEventId,
++            event: {
++              ...(updates.title ? { summary: updates.title } : {}),
++              ...(updates.description !== undefined ? { description: updates.description } : {}),
++              ...calendarAdapter.toGoogleEventTimes(
++                nextStart.toISOString(),
++                nextEnd.toISOString(),
++                updates.timezone || existing.timezone
++              ),
++            },
++          });
++        }
++      } catch (err) {
++        logger.warn('Failed to update event on Google Calendar', {
++          userId,
++          error: err instanceof Error ? err.message : String(err),
++        });
++      }
++    }
++
+     emitToUser(userId, SOCKET_EVENTS.CALENDAR_UPDATED, { action: 'updated', event: updated });
+     return updated;
+   },
+ 
+   async deleteEvent(userId, eventId) {
++    // Read it first: once deleted locally the Google id is gone with it.
++    const existing = await CalendarEventRepository.findOne({ _id: eventId, userId });
++
+     const deleted = await CalendarEventRepository.deleteOne({ _id: eventId, userId });
+     if (!deleted) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Calendar event not found');
++
++    if (existing?.externalEventId) {
++      try {
++        const accessToken = await getGoogleAccessToken(userId);
++        if (accessToken) {
++          await calendarAdapter.deleteGoogleEvent({
++            accessToken,
++            externalEventId: existing.externalEventId,
++          });
++        }
++      } catch (err) {
++        logger.warn('Failed to delete event on Google Calendar', {
++          userId,
++          error: err instanceof Error ? err.message : String(err),
++        });
++      }
++    }
+     emitToUser(userId, SOCKET_EVENTS.CALENDAR_UPDATED, { action: 'deleted', eventId });
+     return { deleted: true, eventId };
+   },
+diff --git a/src/services/calendar/calendar.adapter.js b/src/services/calendar/calendar.adapter.js
+index 2143397..382f6fa 100644
+--- a/src/services/calendar/calendar.adapter.js
++++ b/src/services/calendar/calendar.adapter.js
+@@ -87,6 +87,74 @@ export const calendarAdapter = {
+     return { accessToken: json.access_token, expiresIn: json.expires_in };
+   },
+ 
++  /**
++   * Google wants a date-only object for an all-day entry and a dateTime for a
++   * timed one. The app stores both as ISO instants, so a whole-day span that
++   * starts and ends at midnight UTC is treated as all-day.
++   */
++  toGoogleEventTimes(startIso, endIso, timezone) {
++    const start = new Date(startIso);
++    const end = new Date(endIso);
++    const DAY = 86400000;
++    const midnightUtc = (d) =>
++      d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0 && d.getUTCMilliseconds() === 0;
++    const allDay =
++      midnightUtc(start) && midnightUtc(end) && (end - start) % DAY === 0 && end > start;
++
++    if (allDay) {
++      return {
++        start: { date: start.toISOString().slice(0, 10) },
++        end: { date: end.toISOString().slice(0, 10) },
++      };
++    }
++    return {
++      start: { dateTime: start.toISOString(), timeZone: timezone || 'UTC' },
++      end: { dateTime: end.toISOString(), timeZone: timezone || 'UTC' },
++    };
++  },
++
++  async insertGoogleEvent({ accessToken, event }) {
++    const res = await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events', {
++      method: 'POST',
++      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
++      body: JSON.stringify(event),
++    });
++    if (!res.ok) {
++      const detail = await res.text();
++      throw new AppError(502, ERROR_CODES.INTERNAL_ERROR, `Google Calendar insert failed (HTTP ${res.status}): ${detail}`);
++    }
++    return res.json();
++  },
++
++  async patchGoogleEvent({ accessToken, externalEventId, event }) {
++    const res = await fetch(
++      `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(externalEventId)}`,
++      {
++        method: 'PATCH',
++        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
++        body: JSON.stringify(event),
++      }
++    );
++    if (!res.ok) {
++      const detail = await res.text();
++      throw new AppError(502, ERROR_CODES.INTERNAL_ERROR, `Google Calendar update failed (HTTP ${res.status}): ${detail}`);
++    }
++    return res.json();
++  },
++
++  async deleteGoogleEvent({ accessToken, externalEventId }) {
++    const res = await fetch(
++      `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(externalEventId)}`,
++      { method: 'DELETE', headers: { Authorization: `Bearer ${accessToken}` } }
++    );
++    // 410 means it is already gone, which is the outcome we wanted.
++    if (!res.ok && res.status !== 404 && res.status !== 410) {
++      const detail = await res.text();
++      throw new AppError(502, ERROR_CODES.INTERNAL_ERROR, `Google Calendar delete failed (HTTP ${res.status}): ${detail}`);
++    }
++    return { deleted: true };
++  },
++
+   async fetchGoogleEvents(params) {
+     const url = new URL('https://www.googleapis.com/calendar/v3/calendars/primary/events');
+     url.searchParams.set('singleEvents', 'false');
+-- 
+2.43.0
+

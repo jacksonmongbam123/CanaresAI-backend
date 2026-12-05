@@ -87,6 +87,74 @@ export const calendarAdapter = {
     return { accessToken: json.access_token, expiresIn: json.expires_in };
   },
 
+  /**
+   * Google wants a date-only object for an all-day entry and a dateTime for a
+   * timed one. The app stores both as ISO instants, so a whole-day span that
+   * starts and ends at midnight UTC is treated as all-day.
+   */
+  toGoogleEventTimes(startIso, endIso, timezone) {
+    const start = new Date(startIso);
+    const end = new Date(endIso);
+    const DAY = 86400000;
+    const midnightUtc = (d) =>
+      d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0 && d.getUTCMilliseconds() === 0;
+    const allDay =
+      midnightUtc(start) && midnightUtc(end) && (end - start) % DAY === 0 && end > start;
+
+    if (allDay) {
+      return {
+        start: { date: start.toISOString().slice(0, 10) },
+        end: { date: end.toISOString().slice(0, 10) },
+      };
+    }
+    return {
+      start: { dateTime: start.toISOString(), timeZone: timezone || 'UTC' },
+      end: { dateTime: end.toISOString(), timeZone: timezone || 'UTC' },
+    };
+  },
+
+  async insertGoogleEvent({ accessToken, event }) {
+    const res = await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(event),
+    });
+    if (!res.ok) {
+      const detail = await res.text();
+      throw new AppError(502, ERROR_CODES.INTERNAL_ERROR, `Google Calendar insert failed (HTTP ${res.status}): ${detail}`);
+    }
+    return res.json();
+  },
+
+  async patchGoogleEvent({ accessToken, externalEventId, event }) {
+    const res = await fetch(
+      `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(externalEventId)}`,
+      {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(event),
+      }
+    );
+    if (!res.ok) {
+      const detail = await res.text();
+      throw new AppError(502, ERROR_CODES.INTERNAL_ERROR, `Google Calendar update failed (HTTP ${res.status}): ${detail}`);
+    }
+    return res.json();
+  },
+
+  async deleteGoogleEvent({ accessToken, externalEventId }) {
+    const res = await fetch(
+      `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(externalEventId)}`,
+      { method: 'DELETE', headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    // 410 means it is already gone, which is the outcome we wanted.
+    if (!res.ok && res.status !== 404 && res.status !== 410) {
+      const detail = await res.text();
+      throw new AppError(502, ERROR_CODES.INTERNAL_ERROR, `Google Calendar delete failed (HTTP ${res.status}): ${detail}`);
+    }
+    return { deleted: true };
+  },
+
   async fetchGoogleEvents(params) {
     const url = new URL('https://www.googleapis.com/calendar/v3/calendars/primary/events');
     url.searchParams.set('singleEvents', 'false');
