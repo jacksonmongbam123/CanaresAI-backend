@@ -108,30 +108,46 @@ export async function processDocumentJob(data) {
       });
     }
 
-    const analysisRes = await aiGateway.generateStructuredOutput(
-      documentAnalysisSchema,
-      `Summarize and classify the following document content.\n\nDocument Name: ${doc.name}\n\nContent:\n${fullText.slice(0, 18000)}`,
-      { userId, requestId, operation: 'worker.documentSummarize', thinkingLevel: 'LOW' }
-    );
+    /**
+     * Summarising is best-effort. Once the text is extracted the document is
+     * usable — it can be searched, chunked and asked about — so a summary
+     * that fails must not throw the document away with it. Summaries are
+     * also available on demand through the Analyze button, which asks the
+     * assistant directly, so a missing one here costs nothing permanent.
+     */
+    let analysis = null;
+    try {
+      const analysisRes = await aiGateway.generateStructuredOutput(
+        documentAnalysisSchema,
+        `Summarize and classify the following document content.\n\nDocument Name: ${doc.name}\n\nContent:\n${fullText.slice(0, 18000)}`,
+        { userId, requestId, operation: 'worker.documentSummarize', thinkingLevel: 'LOW' }
+      );
+      analysis = analysisRes.output;
 
-    await DocumentAnalysisRepository.deleteMany({ documentId, userId });
-    await DocumentAnalysisRepository.create({
-      userId,
-      documentId,
-      summary: analysisRes.output.summary,
-      classification: analysisRes.output.classification,
-      keyTopics: analysisRes.output.keyTopics,
-      entities: analysisRes.output.entities,
-      actionItems: analysisRes.output.actionItems,
-    });
+      await DocumentAnalysisRepository.deleteMany({ documentId, userId });
+      await DocumentAnalysisRepository.create({
+        userId,
+        documentId,
+        summary: analysis.summary,
+        classification: analysis.classification,
+        keyTopics: analysis.keyTopics,
+        entities: analysis.entities,
+        actionItems: analysis.actionItems,
+      });
+    } catch (summaryErr) {
+      logger.warn('Document summary failed; the extracted text is kept', {
+        documentId,
+        error: summaryErr instanceof Error ? summaryErr.message : String(summaryErr),
+      });
+    }
 
     const completedDoc = await DocumentRepository.updateOne(
       { _id: documentId, userId },
       {
         status: 'completed',
         pageCount: pages.length,
-        summary: analysisRes.output.summary,
-        classification: analysisRes.output.classification,
+        summary: analysis?.summary ?? null,
+        classification: analysis?.classification ?? null,
         extractionMethod,
         errorMessage: null,
       }
@@ -147,7 +163,7 @@ export async function processDocumentJob(data) {
     emitToUser(userId, SOCKET_EVENTS.DOCUMENT_COMPLETED, {
       documentId,
       status: 'completed',
-      summary: analysisRes.output.summary,
+      summary: analysis?.summary ?? null,
       pageCount: pages.length,
       document: completedDoc,
     });
@@ -156,7 +172,9 @@ export async function processDocumentJob(data) {
       userId,
       type: 'document',
       title: `Document Ready: ${doc.name}`,
-      body: `Extracted ${pages.length} page(s) and generated summary (${analysisRes.output.classification}).`,
+      body: analysis
+        ? `Extracted ${pages.length} page(s) and generated summary (${analysis.classification}).`
+        : `Extracted ${pages.length} page(s). Press Analyze for a summary.`,
       idempotencyKey: `doc-ready:${documentId}:${doc.updatedAt}`,
       metadata: { documentId },
     });
