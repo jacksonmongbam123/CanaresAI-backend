@@ -20,6 +20,7 @@ import documentChatRoutes from './modules/document-chat/documentChat.routes.js';
 import documentsRoutes from './modules/documents/documents.routes.js';
 import notificationsRoutes from './modules/notifications/notifications.routes.js';
 import ocrRoutes from './modules/ocr/ocr.routes.js';
+import notesRoutes from './modules/notes/notes.routes.js';
 import remindersRoutes from './modules/reminders/reminders.routes.js';
 import razorpayWebhookRoutes from './modules/subscriptions/razorpayWebhook.routes.js';
 import whatsappRoutes from './modules/whatsapp/whatsapp.routes.js';
@@ -114,6 +115,7 @@ export function createBackendApp() {
   app.use('/api/v1/ocr', ocrRoutes);
   app.use('/api/v1/calendar', calendarRoutes);
   app.use('/api/v1/reminders', remindersRoutes);
+  app.use('/api/v1/notes', notesRoutes);
   app.use('/api/v1/notifications', notificationsRoutes);
   app.use('/api/v1/whatsapp', whatsappRoutes);
   app.use('/api/v1/subscriptions', subscriptionsRoutes);
