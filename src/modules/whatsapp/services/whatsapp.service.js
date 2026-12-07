@@ -129,19 +129,24 @@ export const whatsappService = {
    */
   async sendMessage(userId, { to, body, templateName, languageCode, components }) {
     const phone = normalisePhone(to);
-    const conversation = await getOrCreateConversation(phone);
-
     const useTemplate = Boolean(templateName);
-    if (!useTemplate && !isWithinCustomerWindow(conversation.lastInboundAt)) {
+
+    if (!useTemplate && !body?.trim()) {
+      throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Message body is required');
+    }
+
+    // Validate before creating anything: a refused send must not leave an
+    // empty conversation sitting in the list.
+    const existing = await WhatsappConversationRepository.findOne({ customerPhone: phone });
+    if (!useTemplate && !isWithinCustomerWindow(existing?.lastInboundAt)) {
       throw new AppError(
         409,
         ERROR_CODES.CONFLICT,
         'Outside the 24-hour window — send an approved template instead.'
       );
     }
-    if (!useTemplate && !body?.trim()) {
-      throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Message body is required');
-    }
+
+    const conversation = existing ?? (await getOrCreateConversation(phone));
 
     const record = await WhatsappMessageRepository.create({
       conversationId: conversation._id,
