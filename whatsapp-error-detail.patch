@@ -1,0 +1,93 @@
+From ed79e1b7307bc8d7429bb89f8f8981819350931d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 6 Dec 2026 21:45:22 -0800
+Subject: [PATCH] Keep Meta's own error text instead of replacing it
+
+Error 100 alone says only that something was rejected; the message
+underneath names the object that was not found. Overwriting it with a
+generic hint threw away the diagnosis. Meta's message and error_data
+details now lead, any hint is appended, and the full error including the
+fbtrace_id is logged.
+---
+ src/services/whatsapp/whatsapp.adapter.js | 47 ++++++++++++++++++++---
+ 1 file changed, 41 insertions(+), 6 deletions(-)
+
+diff --git a/src/services/whatsapp/whatsapp.adapter.js b/src/services/whatsapp/whatsapp.adapter.js
+index 2eb92f7..3929501 100644
+--- a/src/services/whatsapp/whatsapp.adapter.js
++++ b/src/services/whatsapp/whatsapp.adapter.js
+@@ -1,6 +1,7 @@
+ import crypto from 'node:crypto';
+ import { env } from '../../../config/env.js';
+ import { AppError, ERROR_CODES } from '../../constants/errors.js';
++import { logger } from '../../utils/logger.js';
+ 
+ /**
+  * WhatsApp Cloud API.
+@@ -16,13 +17,22 @@ const GRAPH = 'https://graph.facebook.com';
+ /** Meta rejects free-form text more than 24 hours after the customer wrote. */
+ export const CUSTOMER_WINDOW_MS = 24 * 60 * 60 * 1000;
+ 
+-/** Cloud API error codes worth naming rather than passing through raw. */
++/**
++ * Hints for Cloud API error codes. These are added to Meta's own message,
++ * never used in place of it: Meta says which object was not found or which
++ * template was missing, and that detail is the whole diagnosis.
++ */
+ const KNOWN_ERRORS = {
+   131047: 'Outside the 24-hour window — only an approved template can be sent now.',
+-  131026: 'That number cannot receive WhatsApp messages.',
++  131026: 'That number cannot receive WhatsApp messages — it may not be on WhatsApp.',
++  131030:
++    'That number is not on this app\'s allowed recipient list. While the app is in development, add it under WhatsApp > API Setup.',
+   131051: 'Unsupported message type.',
++  132000: 'The template exists but the number of variables supplied does not match it.',
++  132001: 'No approved template with that name and language. hello_world exists only in en_US.',
++  133010: 'This phone number is not registered with the Cloud API.',
+   190: 'The WhatsApp access token is invalid or has expired.',
+-  100: 'Rejected by Meta — check the phone number id and the payload.',
++  100: 'Check WHATSAPP_PHONE_NUMBER_ID — this is what Meta returns when the id does not exist.',
+   80007: 'Rate limit reached for this phone number.',
+ };
+ 
+@@ -54,9 +64,34 @@ async function callGraph(path, { method = 'POST', body } = {}) {
+ 
+   const payload = await res.json().catch(() => null);
+   if (!res.ok) {
+-    const code = payload?.error?.code;
+-    const detail = KNOWN_ERRORS[code] ?? payload?.error?.message ?? `HTTP ${res.status}`;
+-    throw new AppError(502, ERROR_CODES.MESSAGING_PROVIDER_ERROR, `WhatsApp: ${detail}`, { code });
++    const err = payload?.error ?? {};
++    const code = err.code;
++
++    // Meta's own words come first and are never dropped: error 100 alone says
++    // only "something is wrong", while the message underneath names the
++    // object that was not found. Logged in full so the cause survives even
++    // when the user only sees the short form.
++    logger.warn({
++      message: 'WhatsApp Cloud API rejected a request',
++      path,
++      status: res.status,
++      code,
++      subcode: err.error_subcode,
++      metaMessage: err.message,
++      metaDetails: err.error_data?.details,
++      traceId: err.fbtrace_id,
++    });
++
++    const parts = [err.error_data?.details, err.message].filter(Boolean);
++    const hint = KNOWN_ERRORS[code];
++    if (hint) parts.push(hint);
++    const detail = parts.length > 0 ? parts.join(' — ') : `HTTP ${res.status}`;
++
++    throw new AppError(502, ERROR_CODES.MESSAGING_PROVIDER_ERROR, `WhatsApp: ${detail}`, {
++      code,
++      subcode: err.error_subcode,
++      traceId: err.fbtrace_id,
++    });
+   }
+   return payload;
+ }
+-- 
+2.43.0
+
