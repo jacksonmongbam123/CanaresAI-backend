@@ -27,6 +27,71 @@ function getGeminiClient() {
   return cachedAiClient;
 }
 
+
+/**
+ * Gemini answers 503 "model overloaded" and 429 under load, both of which
+ * usually clear within a second or two. With no retry, a single blip marked
+ * a document failed for good — which is what happened to uploads that landed
+ * while the model was busy.
+ *
+ * Only transient failures are retried: a bad key or a malformed request fails
+ * identically however many times it is sent, so retrying would just be slow.
+ */
+const RETRY_ATTEMPTS = 3;
+const RETRY_BASE_MS = 600;
+
+export function isRetryableAiError(err) {
+  const status = err?.status ?? err?.code ?? err?.response?.status;
+  if (status === 503 || status === 429 || status === 500) return true;
+
+  const msg = String(err?.message ?? err ?? '').toLowerCase();
+  if (!msg) return false;
+  // Permanent failures first: these must never be retried.
+  if (/\b(400|401|403|404)\b|api key|permission denied|invalid argument|not found/.test(msg)) {
+    return false;
+  }
+  return /overload|unavailable|try again|temporar|rate.?limit|resource.?exhausted|timeout|timed out|socket hang up|econnreset|etimedout|fetch failed|\b(503|429|500)\b/.test(
+    msg
+  );
+}
+
+/** Exponential backoff with jitter, so parallel jobs do not retry in lockstep. */
+export function retryDelayMs(attempt, random = Math.random) {
+  const base = RETRY_BASE_MS * 2 ** (attempt - 1);
+  return Math.round(base * (0.5 + random()));
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function withRetry(operation, fn) {
+  let lastErr;
+  for (let attempt = 1; attempt <= RETRY_ATTEMPTS; attempt += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (attempt === RETRY_ATTEMPTS || !isRetryableAiError(err)) throw err;
+      const wait = retryDelayMs(attempt);
+      logger.warn('Gemini call failed, retrying', {
+        operation,
+        attempt,
+        nextAttemptInMs: wait,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      await sleep(wait);
+    }
+  }
+  throw lastErr;
+}
+
+function generateContentWithRetry(ai, args) {
+  return withRetry('generateContent', () => ai.models.generateContent(args));
+}
+
+function embedContentWithRetry(ai, args) {
+  return withRetry('embedContent', () => ai.models.embedContent(args));
+}
+
 function mapThinkingLevel(level) {
   if (!level) return undefined;
   switch (level) {
@@ -56,7 +121,7 @@ export const geminiAdapter = {
     parts.push({ text: input });
 
     try {
-      const response = await ai.models.generateContent({
+      const response = await generateContentWithRetry(ai, {
         model,
         contents: { parts },
         config: {
@@ -101,7 +166,7 @@ export const geminiAdapter = {
     parts.push({ text: input });
 
     try {
-      const response = await ai.models.generateContent({
+      const response = await generateContentWithRetry(ai, {
         model,
         contents: { parts },
         config: {
@@ -141,7 +206,7 @@ export const geminiAdapter = {
     const model = options.model || env.AI_EMBEDDING_MODEL || 'gemini-embedding-2';
 
     try {
-      const result = await ai.models.embedContent({
+      const result = await embedContentWithRetry(ai, {
         model,
         contents: texts,
       });
@@ -164,7 +229,7 @@ export const geminiAdapter = {
     const model = env.AI_TRANSCRIBE_MODEL || env.AI_DEFAULT_TEXT_MODEL || 'gemini-4-hydrogen';
 
     try {
-      const response = await ai.models.generateContent({
+      const response = await generateContentWithRetry(ai, {
         model,
         contents: {
           parts: [
@@ -194,7 +259,7 @@ export const geminiAdapter = {
     const model = 'gemini-3.8-flash-lite-tts';
 
     try {
-      const response = await ai.models.generateContent({
+      const response = await generateContentWithRetry(ai, {
         model,
         contents: [
           {
