@@ -12,6 +12,7 @@ import { notificationService } from '../services/email/notification.service.js';
 import { storageService } from '../services/storage/storage.service.js';
 import { emitToUser } from '../sockets/events.js';
 import { logger } from '../utils/logger.js';
+import { extractPdfText, hasUsableText } from '../utils/pdfText.js';
 
 const documentAnalysisSchema = {
   type: Type.OBJECT,
@@ -79,7 +80,20 @@ export async function processDocumentJob(data) {
     } else if (doc.mimeType === DOCX_MIME) {
       extractionMethod = 'docx_xml_text';
       fullText = await extractDocxText(buffer);
-    } else {
+    } else if (doc.mimeType === 'application/pdf') {
+      // Most PDFs already contain their text. Reading it here costs nothing
+      // and keeps uploads working when the model is busy or out of quota;
+      // the model is only needed for a PDF that is really a scan.
+      const direct = extractPdfText(buffer);
+      if (hasUsableText(direct)) {
+        extractionMethod = 'pdf_embedded_text';
+        fullText = direct;
+      } else {
+        logger.info('PDF holds no embedded text; falling back to the model', { documentId });
+      }
+    }
+
+    if (!String(fullText || '').trim() && !doc.mimeType.startsWith('text/') && doc.mimeType !== DOCX_MIME && doc.mimeType !== 'application/json') {
       extractionMethod = 'gemini_multimodal_extract';
       const extractRes = await aiGateway.generateText(
         'Extract all readable text, headings, and tables cleanly from this file. Preserve page breaks if discernible.',
@@ -109,11 +123,10 @@ export async function processDocumentJob(data) {
     }
 
     /**
-     * Summarising is best-effort. Once the text is extracted the document is
-     * usable — it can be searched, chunked and asked about — so a summary
-     * that fails must not throw the document away with it. Summaries are
-     * also available on demand through the Analyze button, which asks the
-     * assistant directly, so a missing one here costs nothing permanent.
+     * Summarising is best-effort. Once the text is out the document is
+     * usable — searchable, chunkable, and answerable through Analyze, which
+     * asks the assistant on demand — so a summary that fails must not throw
+     * the document away with it.
      */
     let analysis = null;
     try {
