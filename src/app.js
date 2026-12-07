@@ -22,6 +22,8 @@ import notificationsRoutes from './modules/notifications/notifications.routes.js
 import ocrRoutes from './modules/ocr/ocr.routes.js';
 import remindersRoutes from './modules/reminders/reminders.routes.js';
 import razorpayWebhookRoutes from './modules/subscriptions/razorpayWebhook.routes.js';
+import whatsappRoutes from './modules/whatsapp/whatsapp.routes.js';
+import whatsappWebhookRoutes from './modules/whatsapp/whatsappWebhook.routes.js';
 import subscriptionsRoutes from './modules/subscriptions/subscriptions.routes.js';
 import usersRoutes from './modules/users/users.routes.js';
 import { sendSuccess } from './utils/response.js';
@@ -61,18 +63,22 @@ export function createBackendApp() {
     })
   );
 
-  // Razorpay signs the exact bytes it sends, so keep the raw body for its webhook route
+  // Razorpay and Meta both sign the exact bytes they send, so the raw body is
+  // kept for their webhook routes — re-serialising the parsed body would
+  // change key order and whitespace, and the digest would never match.
+  const RAW_BODY_PATHS = ['/api/v1/webhooks/razorpay', '/api/v1/webhooks/whatsapp'];
   app.use(
     express.json({
       limit: '15mb',
       verify: (req, _res, buf) => {
-        if (req.originalUrl.startsWith('/api/v1/webhooks/razorpay')) req.rawBody = buf;
+        if (RAW_BODY_PATHS.some((prefix) => req.originalUrl.startsWith(prefix))) req.rawBody = buf;
       },
     })
   );
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
   app.use(cookieParser());
   app.use('/api/v1/webhooks/razorpay', razorpayWebhookRoutes);
+  app.use('/api/v1/webhooks/whatsapp', whatsappWebhookRoutes);
   app.use('/api/v1', sanitizeInputs);
   app.use('/api/v1', apiRateLimiter);
 
@@ -92,6 +98,7 @@ export function createBackendApp() {
         ),
         s3Configured: env.HAS_S3,
         emailConfigured: env.HAS_SMTP,
+        whatsappConfigured: env.HAS_WHATSAPP,
       },
     });
   });
@@ -108,6 +115,7 @@ export function createBackendApp() {
   app.use('/api/v1/calendar', calendarRoutes);
   app.use('/api/v1/reminders', remindersRoutes);
   app.use('/api/v1/notifications', notificationsRoutes);
+  app.use('/api/v1/whatsapp', whatsappRoutes);
   app.use('/api/v1/subscriptions', subscriptionsRoutes);
   app.use('/api/v1/admin', adminRoutes);
 

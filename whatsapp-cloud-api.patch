@@ -1,0 +1,999 @@
+From 33558c4331ace07a6a665b31d1afe1c05d452ae1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 6 Dec 2026 20:16:05 -0800
+Subject: [PATCH] Add WhatsApp Business (Cloud API) two-way messaging
+
+---
+ .env.example                                  |  14 +
+ config/env.js                                 |  13 +
+ src/app.js                                    |  12 +-
+ src/constants/errors.js                       |   2 +
+ .../controllers/whatsapp.controller.js        |  57 ++++
+ src/modules/whatsapp/models/whatsapp.model.js |  57 ++++
+ .../whatsapp/services/whatsapp.service.js     | 278 ++++++++++++++++++
+ .../whatsapp/validators/whatsapp.validator.js |  17 ++
+ src/modules/whatsapp/whatsapp.repository.js   |  11 +
+ src/modules/whatsapp/whatsapp.routes.js       |  19 ++
+ .../whatsapp/whatsappWebhook.routes.js        |  12 +
+ src/services/whatsapp/whatsapp.adapter.js     | 185 ++++++++++++
+ tests/whatsapp.test.js                        | 158 ++++++++++
+ 13 files changed, 833 insertions(+), 2 deletions(-)
+ create mode 100644 src/modules/whatsapp/controllers/whatsapp.controller.js
+ create mode 100644 src/modules/whatsapp/models/whatsapp.model.js
+ create mode 100644 src/modules/whatsapp/services/whatsapp.service.js
+ create mode 100644 src/modules/whatsapp/validators/whatsapp.validator.js
+ create mode 100644 src/modules/whatsapp/whatsapp.repository.js
+ create mode 100644 src/modules/whatsapp/whatsapp.routes.js
+ create mode 100644 src/modules/whatsapp/whatsappWebhook.routes.js
+ create mode 100644 src/services/whatsapp/whatsapp.adapter.js
+ create mode 100644 tests/whatsapp.test.js
+
+diff --git a/.env.example b/.env.example
+index cf1b49e..e343910 100644
+--- a/.env.example
++++ b/.env.example
+@@ -73,3 +73,17 @@ RAZORPAY_WEBHOOK_SECRET=
+ 
+ # --- Admin ---
+ ADMIN_BOOTSTRAP_PASSCODE=
++
++# WhatsApp Cloud API (server-side only — never expose the token to a browser)
++# From developers.facebook.com -> your app -> WhatsApp -> API Setup
++WHATSAPP_ACCESS_TOKEN=
++WHATSAPP_PHONE_NUMBER_ID=
++WHATSAPP_BUSINESS_ACCOUNT_ID=
++# Any string you choose; echoed back to Meta when the webhook URL is saved
++WHATSAPP_VERIFY_TOKEN=
++# App Secret, used to verify X-Hub-Signature-256 on every webhook delivery
++WHATSAPP_APP_SECRET=
++# Optional: pin the Graph API version (defaults to v21.0)
++WHATSAPP_GRAPH_VERSION=
++# Set to false to store inbound messages without an AI reply
++WHATSAPP_AUTO_REPLY=
+diff --git a/config/env.js b/config/env.js
+index 59c2d72..7f53009 100644
+--- a/config/env.js
++++ b/config/env.js
+@@ -35,6 +35,15 @@ const envSchema = z.object({
+   S3_ENDPOINT: optionalString,
+   S3_ACCESS_KEY_ID: optionalString,
+   S3_SECRET_ACCESS_KEY: optionalString,
++  WHATSAPP_ACCESS_TOKEN: optionalString,
++  WHATSAPP_PHONE_NUMBER_ID: optionalString,
++  WHATSAPP_BUSINESS_ACCOUNT_ID: optionalString,
++  // Chosen by us and echoed back to Meta during webhook verification.
++  WHATSAPP_VERIFY_TOKEN: optionalString,
++  // App Secret, used to verify the X-Hub-Signature-256 on every webhook.
++  WHATSAPP_APP_SECRET: optionalString,
++  WHATSAPP_GRAPH_VERSION: optionalString,
++  WHATSAPP_AUTO_REPLY: optionalString,
+   TWILIO_ACCOUNT_SID: optionalString,
+   TWILIO_AUTH_TOKEN: optionalString,
+   TWILIO_WEBHOOK_SECRET: optionalString,
+@@ -94,4 +103,8 @@ export const env = {
+   ),
+   HAS_SMTP: Boolean(raw.SMTP_HOST && raw.SMTP_FROM),
+   HAS_RAZORPAY: Boolean(raw.RAZORPAY_KEY_ID && raw.RAZORPAY_KEY_SECRET),
++  HAS_WHATSAPP: Boolean(raw.WHATSAPP_ACCESS_TOKEN && raw.WHATSAPP_PHONE_NUMBER_ID),
++  WHATSAPP_GRAPH_VERSION: raw.WHATSAPP_GRAPH_VERSION || 'v21.0',
++  // Inbound messages are answered by the assistant unless this is 'false'.
++  WHATSAPP_AUTO_REPLY: raw.WHATSAPP_AUTO_REPLY !== 'false',
+ };
+diff --git a/src/app.js b/src/app.js
+index 51f1f9d..b807072 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -22,6 +22,8 @@ import notificationsRoutes from './modules/notifications/notifications.routes.js
+ import ocrRoutes from './modules/ocr/ocr.routes.js';
+ import remindersRoutes from './modules/reminders/reminders.routes.js';
+ import razorpayWebhookRoutes from './modules/subscriptions/razorpayWebhook.routes.js';
++import whatsappRoutes from './modules/whatsapp/whatsapp.routes.js';
++import whatsappWebhookRoutes from './modules/whatsapp/whatsappWebhook.routes.js';
+ import subscriptionsRoutes from './modules/subscriptions/subscriptions.routes.js';
+ import usersRoutes from './modules/users/users.routes.js';
+ import { sendSuccess } from './utils/response.js';
+@@ -61,18 +63,22 @@ export function createBackendApp() {
+     })
+   );
+ 
+-  // Razorpay signs the exact bytes it sends, so keep the raw body for its webhook route
++  // Razorpay and Meta both sign the exact bytes they send, so the raw body is
++  // kept for their webhook routes — re-serialising the parsed body would
++  // change key order and whitespace, and the digest would never match.
++  const RAW_BODY_PATHS = ['/api/v1/webhooks/razorpay', '/api/v1/webhooks/whatsapp'];
+   app.use(
+     express.json({
+       limit: '15mb',
+       verify: (req, _res, buf) => {
+-        if (req.originalUrl.startsWith('/api/v1/webhooks/razorpay')) req.rawBody = buf;
++        if (RAW_BODY_PATHS.some((prefix) => req.originalUrl.startsWith(prefix))) req.rawBody = buf;
+       },
+     })
+   );
+   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+   app.use(cookieParser());
+   app.use('/api/v1/webhooks/razorpay', razorpayWebhookRoutes);
++  app.use('/api/v1/webhooks/whatsapp', whatsappWebhookRoutes);
+   app.use('/api/v1', sanitizeInputs);
+   app.use('/api/v1', apiRateLimiter);
+ 
+@@ -92,6 +98,7 @@ export function createBackendApp() {
+         ),
+         s3Configured: env.HAS_S3,
+         emailConfigured: env.HAS_SMTP,
++        whatsappConfigured: env.HAS_WHATSAPP,
+       },
+     });
+   });
+@@ -108,6 +115,7 @@ export function createBackendApp() {
+   app.use('/api/v1/calendar', calendarRoutes);
+   app.use('/api/v1/reminders', remindersRoutes);
+   app.use('/api/v1/notifications', notificationsRoutes);
++  app.use('/api/v1/whatsapp', whatsappRoutes);
+   app.use('/api/v1/subscriptions', subscriptionsRoutes);
+   app.use('/api/v1/admin', adminRoutes);
+ 
+diff --git a/src/constants/errors.js b/src/constants/errors.js
+index 4976330..25fd885 100644
+--- a/src/constants/errors.js
++++ b/src/constants/errors.js
+@@ -10,6 +10,8 @@ export const ERROR_CODES = {
+   AI_PROVIDER_ERROR: 'AI_PROVIDER_ERROR',
+   STORAGE_ERROR: 'STORAGE_ERROR',
+   PAYMENT_PROVIDER_ERROR: 'PAYMENT_PROVIDER_ERROR',
++  MESSAGING_PROVIDER_ERROR: 'MESSAGING_PROVIDER_ERROR',
++  SERVICE_UNAVAILABLE: 'SERVICE_UNAVAILABLE',
+   INTERNAL_ERROR: 'INTERNAL_ERROR',
+ };
+ 
+diff --git a/src/modules/whatsapp/controllers/whatsapp.controller.js b/src/modules/whatsapp/controllers/whatsapp.controller.js
+new file mode 100644
+index 0000000..cf712b1
+--- /dev/null
++++ b/src/modules/whatsapp/controllers/whatsapp.controller.js
+@@ -0,0 +1,57 @@
++import { sendSuccess } from '../../../utils/response.js';
++import { whatsappAdapter } from '../../../services/whatsapp/whatsapp.adapter.js';
++import { whatsappService } from '../services/whatsapp.service.js';
++import { logger } from '../../../utils/logger.js';
++
++export const whatsappController = {
++  async status(req, res) {
++    sendSuccess(res, whatsappService.status());
++  },
++
++  async listConversations(req, res) {
++    sendSuccess(res, { conversations: await whatsappService.listConversations() });
++  },
++
++  async listMessages(req, res) {
++    sendSuccess(res, await whatsappService.listMessages(req.params.phone));
++  },
++
++  async sendMessage(req, res) {
++    const message = await whatsappService.sendMessage(req.user.id, req.body);
++    sendSuccess(res, { message }, 201);
++  },
++
++  /** Meta's one-time GET handshake when the webhook URL is saved. */
++  async verifyWebhook(req, res) {
++    const challenge = whatsappAdapter.verifyWebhookChallenge({
++      mode: req.query['hub.mode'],
++      token: req.query['hub.verify_token'],
++      challenge: req.query['hub.challenge'],
++    });
++    if (challenge === null) {
++      res.status(403).send('Forbidden');
++      return;
++    }
++    // Meta expects the raw challenge string, not a JSON envelope.
++    res.status(200).send(String(challenge));
++  },
++
++  async receiveWebhook(req, res) {
++    const valid = whatsappAdapter.verifySignature(req.rawBody, req.get('x-hub-signature-256'));
++    if (!valid) {
++      logger.warn('Rejected WhatsApp webhook with an invalid signature');
++      res.status(401).json({ success: false, error: { code: 'WEBHOOK_VERIFICATION_FAILED' } });
++      return;
++    }
++
++    // Acknowledge immediately: Meta retries anything slower than ~20s, and a
++    // retry storm is worse than a late reply.
++    res.status(200).json({ received: true });
++
++    whatsappService.handleWebhook(req.body, req.requestId).catch((err) => {
++      logger.error('WhatsApp webhook processing failed', {
++        error: err instanceof Error ? err.message : String(err),
++      });
++    });
++  },
++};
+diff --git a/src/modules/whatsapp/models/whatsapp.model.js b/src/modules/whatsapp/models/whatsapp.model.js
+new file mode 100644
+index 0000000..829b433
+--- /dev/null
++++ b/src/modules/whatsapp/models/whatsapp.model.js
+@@ -0,0 +1,57 @@
++import mongoose, { Schema } from 'mongoose';
++
++/**
++ * One thread per customer phone number. The business has a single WhatsApp
++ * number, so conversations are owned by the business rather than by an app
++ * user; ownerUserId records which account the assistant replies on behalf of.
++ */
++const whatsappConversationSchema = new Schema(
++  {
++    ownerUserId: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
++    // E.164 without the leading +, exactly as Meta sends it.
++    customerPhone: { type: String, required: true, unique: true, index: true },
++    customerName: { type: String, default: null },
++    lastInboundAt: { type: Date, default: null },
++    lastOutboundAt: { type: Date, default: null },
++    lastMessagePreview: { type: String, default: '' },
++    unreadCount: { type: Number, default: 0 },
++    autoReplyEnabled: { type: Boolean, default: true },
++  },
++  { timestamps: true }
++);
++
++const whatsappMessageSchema = new Schema(
++  {
++    conversationId: { type: Schema.Types.ObjectId, ref: 'WhatsappConversation', required: true, index: true },
++    customerPhone: { type: String, required: true, index: true },
++    direction: { type: String, enum: ['inbound', 'outbound'], required: true },
++    // Meta's own id. Unique so a redelivered webhook cannot duplicate a message.
++    waMessageId: { type: String, default: null },
++    type: { type: String, default: 'text' },
++    body: { type: String, default: '' },
++    status: {
++      type: String,
++      enum: ['received', 'queued', 'sent', 'delivered', 'read', 'failed'],
++      default: 'received',
++    },
++    errorMessage: { type: String, default: null },
++    // True when the assistant wrote this rather than a person.
++    generated: { type: Boolean, default: false },
++    sentAt: { type: Date, default: null },
++  },
++  { timestamps: true }
++);
++
++// Meta retries webhooks, so the same message can arrive more than once.
++whatsappMessageSchema.index(
++  { waMessageId: 1 },
++  { unique: true, partialFilterExpression: { waMessageId: { $type: 'string' } } }
++);
++whatsappMessageSchema.index({ customerPhone: 1, createdAt: -1 });
++
++export const WhatsappConversationModel =
++  mongoose.models.WhatsappConversation ||
++  mongoose.model('WhatsappConversation', whatsappConversationSchema);
++
++export const WhatsappMessageModel =
++  mongoose.models.WhatsappMessage || mongoose.model('WhatsappMessage', whatsappMessageSchema);
+diff --git a/src/modules/whatsapp/services/whatsapp.service.js b/src/modules/whatsapp/services/whatsapp.service.js
+new file mode 100644
+index 0000000..40a2ee6
+--- /dev/null
++++ b/src/modules/whatsapp/services/whatsapp.service.js
+@@ -0,0 +1,278 @@
++import { AppError, ERROR_CODES } from '../../../constants/errors.js';
++import { aiGateway } from '../../../services/ai/ai.gateway.js';
++import {
++  isWithinCustomerWindow,
++  parseWebhookPayload,
++  whatsappAdapter,
++} from '../../../services/whatsapp/whatsapp.adapter.js';
++import { env } from '../../../../config/env.js';
++import { logger } from '../../../utils/logger.js';
++import {
++  WhatsappConversationRepository,
++  WhatsappMessageRepository,
++} from '../whatsapp.repository.js';
++
++const PREVIEW_LENGTH = 160;
++/** How much history the assistant is given when drafting a reply. */
++const CONTEXT_MESSAGES = 10;
++
++function preview(text) {
++  const clean = (text ?? '').replace(/\s+/g, ' ').trim();
++  return clean.length > PREVIEW_LENGTH ? `${clean.slice(0, PREVIEW_LENGTH - 1)}…` : clean;
++}
++
++/** Meta sends E.164 without '+'; accept either and store Meta's form. */
++function normalisePhone(value) {
++  const digits = String(value ?? '').replace(/[^\d]/g, '');
++  if (digits.length < 8) {
++    throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'A valid phone number is required');
++  }
++  return digits;
++}
++
++async function getOrCreateConversation(customerPhone, { customerName } = {}) {
++  const existing = await WhatsappConversationRepository.findOne({ customerPhone });
++  if (existing) {
++    if (customerName && customerName !== existing.customerName) {
++      return (
++        (await WhatsappConversationRepository.updateOne(
++          { _id: existing._id },
++          { customerName }
++        )) ?? existing
++      );
++    }
++    return existing;
++  }
++  return WhatsappConversationRepository.create({
++    customerPhone,
++    customerName: customerName ?? null,
++    autoReplyEnabled: true,
++  });
++}
++
++/** Drafts a reply from the recent thread. Returns null if nothing usable. */
++async function draftReply(conversation, history, requestId) {
++  const transcript = history
++    .slice(-CONTEXT_MESSAGES)
++    .map((m) => `${m.direction === 'inbound' ? 'Customer' : 'Business'}: ${m.body}`)
++    .join('\n');
++
++  const prompt = [
++    'You are replying on WhatsApp on behalf of the business.',
++    'Write one short reply, at most 3 sentences, plain text, no markdown.',
++    'If you cannot answer confidently, say a colleague will follow up shortly.',
++    'Never invent prices, delivery dates or stock levels.',
++    '',
++    'Conversation so far:',
++    transcript,
++    '',
++    'Your reply:',
++  ].join('\n');
++
++  const res = await aiGateway.generateText(prompt, {
++    userId: conversation.ownerUserId ? String(conversation.ownerUserId) : undefined,
++    requestId,
++    operation: 'whatsapp.autoReply',
++    systemInstruction:
++      'You are a concise, professional business assistant on WhatsApp. Be helpful and brief.',
++  });
++
++  // The gateway returns `output`, matching documentChat and the workers.
++  const text = String(res?.output ?? '').trim();
++  return text.length > 0 ? text : null;
++}
++
++export const whatsappService = {
++  status() {
++    return {
++      configured: whatsappAdapter.isConfigured(),
++      autoReplyEnabled: env.WHATSAPP_AUTO_REPLY,
++      phoneNumberId: env.WHATSAPP_PHONE_NUMBER_ID || null,
++      webhookConfigured: Boolean(env.WHATSAPP_VERIFY_TOKEN && env.WHATSAPP_APP_SECRET),
++    };
++  },
++
++  async listConversations() {
++    const conversations = await WhatsappConversationRepository.findMany(
++      {},
++      { sort: { updatedAt: -1 }, limit: 100 }
++    );
++    return conversations.map((c) => ({
++      ...c,
++      // The frontend needs this to know whether free-form text is allowed.
++      withinWindow: isWithinCustomerWindow(c.lastInboundAt),
++    }));
++  },
++
++  async listMessages(customerPhone) {
++    const phone = normalisePhone(customerPhone);
++    const conversation = await WhatsappConversationRepository.findOne({ customerPhone: phone });
++    if (!conversation) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Conversation not found');
++
++    const messages = await WhatsappMessageRepository.findMany(
++      { customerPhone: phone },
++      { sort: { createdAt: 1 }, limit: 200 }
++    );
++
++    await WhatsappConversationRepository.updateOne({ _id: conversation._id }, { unreadCount: 0 });
++
++    return {
++      conversation: { ...conversation, withinWindow: isWithinCustomerWindow(conversation.lastInboundAt) },
++      messages,
++    };
++  },
++
++  /**
++   * Sends a message from the business. Free-form text is only accepted inside
++   * the 24-hour window; outside it Meta requires an approved template, so we
++   * refuse early with a message that says what to do instead.
++   */
++  async sendMessage(userId, { to, body, templateName, languageCode, components }) {
++    const phone = normalisePhone(to);
++    const conversation = await getOrCreateConversation(phone);
++
++    const useTemplate = Boolean(templateName);
++    if (!useTemplate && !isWithinCustomerWindow(conversation.lastInboundAt)) {
++      throw new AppError(
++        409,
++        ERROR_CODES.CONFLICT,
++        'Outside the 24-hour window — send an approved template instead.'
++      );
++    }
++    if (!useTemplate && !body?.trim()) {
++      throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Message body is required');
++    }
++
++    const record = await WhatsappMessageRepository.create({
++      conversationId: conversation._id,
++      customerPhone: phone,
++      direction: 'outbound',
++      type: useTemplate ? 'template' : 'text',
++      body: useTemplate ? `[template: ${templateName}]` : body.trim(),
++      status: 'queued',
++    });
++
++    try {
++      const res = useTemplate
++        ? await whatsappAdapter.sendTemplate(phone, templateName, languageCode, components ?? [])
++        : await whatsappAdapter.sendText(phone, body.trim());
++
++      const waMessageId = res?.messages?.[0]?.id ?? null;
++      const sent = await WhatsappMessageRepository.updateOne(
++        { _id: record._id },
++        { waMessageId, status: 'sent', sentAt: new Date().toISOString() }
++      );
++      await WhatsappConversationRepository.updateOne(
++        { _id: conversation._id },
++        {
++          ownerUserId: conversation.ownerUserId ?? userId,
++          lastOutboundAt: new Date().toISOString(),
++          lastMessagePreview: preview(record.body),
++        }
++      );
++      return sent ?? record;
++    } catch (err) {
++      const message = err instanceof Error ? err.message : String(err);
++      await WhatsappMessageRepository.updateOne(
++        { _id: record._id },
++        { status: 'failed', errorMessage: message }
++      );
++      throw err;
++    }
++  },
++
++  /**
++   * Handles one webhook delivery. Always resolves: Meta retries anything that
++   * is not acknowledged quickly, and a retry storm is worse than a dropped
++   * auto-reply.
++   */
++  async handleWebhook(payload, requestId) {
++    const { messages, statuses } = parseWebhookPayload(payload);
++    let stored = 0;
++    let replied = 0;
++
++    for (const incoming of messages) {
++      try {
++        const phone = normalisePhone(incoming.from);
++        const conversation = await getOrCreateConversation(phone, {
++          customerName: incoming.contactName,
++        });
++
++        // The unique index on waMessageId makes a redelivery a no-op.
++        const existing = incoming.waMessageId
++          ? await WhatsappMessageRepository.findOne({ waMessageId: incoming.waMessageId })
++          : null;
++        if (existing) continue;
++
++        await WhatsappMessageRepository.create({
++          conversationId: conversation._id,
++          customerPhone: phone,
++          direction: 'inbound',
++          waMessageId: incoming.waMessageId,
++          type: incoming.type,
++          body: incoming.body ?? '',
++          status: 'received',
++        });
++        stored += 1;
++
++        await WhatsappConversationRepository.updateOne(
++          { _id: conversation._id },
++          {
++            lastInboundAt: incoming.timestamp ?? new Date().toISOString(),
++            lastMessagePreview: preview(incoming.body ?? `[${incoming.type}]`),
++            unreadCount: (conversation.unreadCount ?? 0) + 1,
++          }
++        );
++
++        const replyable = env.WHATSAPP_AUTO_REPLY && conversation.autoReplyEnabled && incoming.body;
++        if (!replyable) continue;
++
++        const history = await WhatsappMessageRepository.findMany(
++          { customerPhone: phone },
++          { sort: { createdAt: 1 }, limit: CONTEXT_MESSAGES }
++        );
++        const reply = await draftReply(conversation, history, requestId);
++        if (!reply) continue;
++
++        const sent = await whatsappAdapter.sendText(phone, reply);
++        await WhatsappMessageRepository.create({
++          conversationId: conversation._id,
++          customerPhone: phone,
++          direction: 'outbound',
++          waMessageId: sent?.messages?.[0]?.id ?? null,
++          type: 'text',
++          body: reply,
++          status: 'sent',
++          generated: true,
++          sentAt: new Date().toISOString(),
++        });
++        await WhatsappConversationRepository.updateOne(
++          { _id: conversation._id },
++          { lastOutboundAt: new Date().toISOString(), lastMessagePreview: preview(reply) }
++        );
++        replied += 1;
++      } catch (err) {
++        // One bad message must not stop the rest of the batch.
++        logger.warn('WhatsApp inbound handling failed', {
++          error: err instanceof Error ? err.message : String(err),
++        });
++      }
++    }
++
++    for (const update of statuses) {
++      if (!update.waMessageId) continue;
++      try {
++        await WhatsappMessageRepository.updateOne(
++          { waMessageId: update.waMessageId },
++          { status: update.status, errorMessage: update.errorMessage ?? null }
++        );
++      } catch (err) {
++        logger.warn('WhatsApp status update failed', {
++          error: err instanceof Error ? err.message : String(err),
++        });
++      }
++    }
++
++    return { received: messages.length, stored, replied, statuses: statuses.length };
++  },
++};
+diff --git a/src/modules/whatsapp/validators/whatsapp.validator.js b/src/modules/whatsapp/validators/whatsapp.validator.js
+new file mode 100644
+index 0000000..873c324
+--- /dev/null
++++ b/src/modules/whatsapp/validators/whatsapp.validator.js
+@@ -0,0 +1,17 @@
++import { z } from 'zod';
++
++export const sendMessageSchema = z
++  .object({
++    to: z.string().trim().min(8).max(20),
++    body: z.string().trim().min(1).max(4096).optional(),
++    templateName: z.string().trim().min(1).max(128).optional(),
++    languageCode: z.string().trim().min(2).max(10).optional(),
++    components: z.array(z.record(z.any())).optional(),
++  })
++  .refine((v) => Boolean(v.body) || Boolean(v.templateName), {
++    message: 'Either body or templateName is required',
++  });
++
++export const conversationParamsSchema = z.object({
++  phone: z.string().trim().min(8).max(20),
++});
+diff --git a/src/modules/whatsapp/whatsapp.repository.js b/src/modules/whatsapp/whatsapp.repository.js
+new file mode 100644
+index 0000000..9350860
+--- /dev/null
++++ b/src/modules/whatsapp/whatsapp.repository.js
+@@ -0,0 +1,11 @@
++import { CollectionRepository } from '../../utils/store.js';
++import { WhatsappConversationModel, WhatsappMessageModel } from './models/whatsapp.model.js';
++
++export const WhatsappConversationRepository = new CollectionRepository(
++  'whatsappConversations',
++  WhatsappConversationModel
++);
++export const WhatsappMessageRepository = new CollectionRepository(
++  'whatsappMessages',
++  WhatsappMessageModel
++);
+diff --git a/src/modules/whatsapp/whatsapp.routes.js b/src/modules/whatsapp/whatsapp.routes.js
+new file mode 100644
+index 0000000..e7206a7
+--- /dev/null
++++ b/src/modules/whatsapp/whatsapp.routes.js
+@@ -0,0 +1,19 @@
++import { Router } from 'express';
++import { authenticate } from '../../middleware/authenticate.js';
++import { validate } from '../../middleware/validate.js';
++import { whatsappController } from './controllers/whatsapp.controller.js';
++import { conversationParamsSchema, sendMessageSchema } from './validators/whatsapp.validator.js';
++
++const router = Router();
++
++router.use(authenticate);
++router.get('/status', whatsappController.status);
++router.get('/conversations', whatsappController.listConversations);
++router.get(
++  '/conversations/:phone/messages',
++  validate({ params: conversationParamsSchema }),
++  whatsappController.listMessages
++);
++router.post('/send', validate({ body: sendMessageSchema }), whatsappController.sendMessage);
++
++export default router;
+diff --git a/src/modules/whatsapp/whatsappWebhook.routes.js b/src/modules/whatsapp/whatsappWebhook.routes.js
+new file mode 100644
+index 0000000..81da75b
+--- /dev/null
++++ b/src/modules/whatsapp/whatsappWebhook.routes.js
+@@ -0,0 +1,12 @@
++import { Router } from 'express';
++import { webhookRateLimiter } from '../../middleware/rateLimit.js';
++import { whatsappController } from './controllers/whatsapp.controller.js';
++
++const router = Router();
++
++router.use(webhookRateLimiter);
++// Meta verifies the URL with a GET, then delivers messages with POSTs.
++router.get('/', whatsappController.verifyWebhook);
++router.post('/', whatsappController.receiveWebhook);
++
++export default router;
+diff --git a/src/services/whatsapp/whatsapp.adapter.js b/src/services/whatsapp/whatsapp.adapter.js
+new file mode 100644
+index 0000000..2eb92f7
+--- /dev/null
++++ b/src/services/whatsapp/whatsapp.adapter.js
+@@ -0,0 +1,185 @@
++import crypto from 'node:crypto';
++import { env } from '../../../config/env.js';
++import { AppError, ERROR_CODES } from '../../constants/errors.js';
++
++/**
++ * WhatsApp Cloud API.
++ *
++ * Server-side only, by design: the access token can send messages as the
++ * business and bill the account, so it never leaves the backend. Meta's
++ * browser SDK (FB.api) cannot do this — it authenticates a Facebook user,
++ * not a business phone number.
++ */
++
++const GRAPH = 'https://graph.facebook.com';
++
++/** Meta rejects free-form text more than 24 hours after the customer wrote. */
++export const CUSTOMER_WINDOW_MS = 24 * 60 * 60 * 1000;
++
++/** Cloud API error codes worth naming rather than passing through raw. */
++const KNOWN_ERRORS = {
++  131047: 'Outside the 24-hour window — only an approved template can be sent now.',
++  131026: 'That number cannot receive WhatsApp messages.',
++  131051: 'Unsupported message type.',
++  190: 'The WhatsApp access token is invalid or has expired.',
++  100: 'Rejected by Meta — check the phone number id and the payload.',
++  80007: 'Rate limit reached for this phone number.',
++};
++
++function graphUrl(path) {
++  return `${GRAPH}/${env.WHATSAPP_GRAPH_VERSION}/${path}`;
++}
++
++function assertConfigured() {
++  if (!env.HAS_WHATSAPP) {
++    throw new AppError(
++      503,
++      ERROR_CODES.SERVICE_UNAVAILABLE,
++      'WhatsApp is not configured. Set WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID.'
++    );
++  }
++}
++
++async function callGraph(path, { method = 'POST', body } = {}) {
++  assertConfigured();
++  const res = await fetch(graphUrl(path), {
++    method,
++    headers: {
++      Authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}`,
++      'Content-Type': 'application/json',
++    },
++    body: body ? JSON.stringify(body) : undefined,
++    signal: AbortSignal.timeout(20_000),
++  });
++
++  const payload = await res.json().catch(() => null);
++  if (!res.ok) {
++    const code = payload?.error?.code;
++    const detail = KNOWN_ERRORS[code] ?? payload?.error?.message ?? `HTTP ${res.status}`;
++    throw new AppError(502, ERROR_CODES.MESSAGING_PROVIDER_ERROR, `WhatsApp: ${detail}`, { code });
++  }
++  return payload;
++}
++
++export const whatsappAdapter = {
++  isConfigured() {
++    return Boolean(env.HAS_WHATSAPP);
++  },
++
++  /**
++   * Verifies X-Hub-Signature-256 over the exact bytes Meta sent. The parsed
++   * body cannot be used: re-serialising changes key order and whitespace, so
++   * the digest would never match.
++   */
++  verifySignature(rawBody, signatureHeader) {
++    if (!env.WHATSAPP_APP_SECRET || !rawBody || !signatureHeader) return false;
++
++    const provided = String(signatureHeader).replace(/^sha256=/i, '');
++    const expected = crypto
++      .createHmac('sha256', env.WHATSAPP_APP_SECRET)
++      .update(rawBody)
++      .digest('hex');
++
++    const a = Buffer.from(provided, 'utf8');
++    const b = Buffer.from(expected, 'utf8');
++    // timingSafeEqual throws when lengths differ, so compare those first.
++    if (a.length !== b.length) return false;
++    return crypto.timingSafeEqual(a, b);
++  },
++
++  /** Meta's GET handshake, performed once when the webhook URL is saved. */
++  verifyWebhookChallenge({ mode, token, challenge }) {
++    if (!env.WHATSAPP_VERIFY_TOKEN) return null;
++    if (mode !== 'subscribe') return null;
++    if (token !== env.WHATSAPP_VERIFY_TOKEN) return null;
++    return challenge ?? '';
++  },
++
++  async sendText(to, body, { previewUrl = false } = {}) {
++    return callGraph(`${env.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
++      body: {
++        messaging_product: 'whatsapp',
++        recipient_type: 'individual',
++        to,
++        type: 'text',
++        text: { preview_url: previewUrl, body },
++      },
++    });
++  },
++
++  /** The only message type allowed outside the 24-hour window. */
++  async sendTemplate(to, templateName, languageCode = 'en_US', components = []) {
++    return callGraph(`${env.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
++      body: {
++        messaging_product: 'whatsapp',
++        recipient_type: 'individual',
++        to,
++        type: 'template',
++        template: {
++          name: templateName,
++          language: { code: languageCode },
++          ...(components.length ? { components } : {}),
++        },
++      },
++    });
++  },
++
++  async markRead(messageId) {
++    return callGraph(`${env.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
++      body: { messaging_product: 'whatsapp', status: 'read', message_id: messageId },
++    });
++  },
++};
++
++/**
++ * Flattens Meta's nested webhook envelope into the messages and delivery
++ * statuses it carries: entry[].changes[].value.{messages,statuses,contacts}
++ */
++export function parseWebhookPayload(payload) {
++  const messages = [];
++  const statuses = [];
++
++  for (const entry of payload?.entry ?? []) {
++    for (const change of entry?.changes ?? []) {
++      const value = change?.value ?? {};
++      const contactName = value?.contacts?.[0]?.profile?.name ?? null;
++
++      for (const m of value.messages ?? []) {
++        messages.push({
++          waMessageId: m.id,
++          from: m.from,
++          contactName,
++          type: m.type,
++          // Only a few types carry text a person could read.
++          body:
++            m.text?.body ??
++            m.button?.text ??
++            m.interactive?.list_reply?.title ??
++            m.interactive?.button_reply?.title ??
++            null,
++          timestamp: m.timestamp ? new Date(Number(m.timestamp) * 1000).toISOString() : null,
++        });
++      }
++
++      for (const s of value.statuses ?? []) {
++        statuses.push({
++          waMessageId: s.id,
++          recipient: s.recipient_id,
++          status: s.status,
++          timestamp: s.timestamp ? new Date(Number(s.timestamp) * 1000).toISOString() : null,
++          errorMessage: s.errors?.[0]?.title ?? null,
++        });
++      }
++    }
++  }
++
++  return { messages, statuses };
++}
++
++/** True while a free-form reply is still allowed for this conversation. */
++export function isWithinCustomerWindow(lastInboundAt, now = Date.now()) {
++  if (!lastInboundAt) return false;
++  const last = new Date(lastInboundAt).getTime();
++  if (Number.isNaN(last)) return false;
++  return now - last < CUSTOMER_WINDOW_MS;
++}
+diff --git a/tests/whatsapp.test.js b/tests/whatsapp.test.js
+new file mode 100644
+index 0000000..b29446a
+--- /dev/null
++++ b/tests/whatsapp.test.js
+@@ -0,0 +1,158 @@
++// WhatsApp Cloud API: signature verification, webhook parsing and the
++// 24-hour customer window. All pure — no network, no Meta account.
++import assert from 'node:assert/strict';
++import crypto from 'node:crypto';
++import { describe, it } from 'node:test';
++
++process.env.WHATSAPP_APP_SECRET = process.env.WHATSAPP_APP_SECRET || 'test_app_secret';
++process.env.WHATSAPP_VERIFY_TOKEN = process.env.WHATSAPP_VERIFY_TOKEN || 'test_verify_token';
++
++const {
++  whatsappAdapter,
++  parseWebhookPayload,
++  isWithinCustomerWindow,
++  CUSTOMER_WINDOW_MS,
++} = await import('../src/services/whatsapp/whatsapp.adapter.js');
++
++const SECRET = process.env.WHATSAPP_APP_SECRET;
++const sign = (raw) => 'sha256=' + crypto.createHmac('sha256', SECRET).update(raw).digest('hex');
++
++describe('whatsapp signature verification', () => {
++  const raw = Buffer.from(JSON.stringify({ object: 'whatsapp_business_account', entry: [] }));
++
++  it('accepts a correctly signed body', () => {
++    assert.equal(whatsappAdapter.verifySignature(raw, sign(raw)), true);
++  });
++
++  it('accepts the header without the sha256= prefix', () => {
++    assert.equal(whatsappAdapter.verifySignature(raw, sign(raw).slice('sha256='.length)), true);
++  });
++
++  it('rejects a body altered after signing', () => {
++    const tampered = Buffer.from(JSON.stringify({ object: 'evil', entry: [] }));
++    assert.equal(whatsappAdapter.verifySignature(tampered, sign(raw)), false);
++  });
++
++  it('rejects a signature of the wrong length without throwing', () => {
++    // timingSafeEqual throws on mismatched lengths; the guard must come first.
++    assert.equal(whatsappAdapter.verifySignature(raw, 'sha256=abc'), false);
++  });
++
++  it('rejects a missing signature or body', () => {
++    assert.equal(whatsappAdapter.verifySignature(raw, undefined), false);
++    assert.equal(whatsappAdapter.verifySignature(undefined, sign(raw)), false);
++  });
++});
++
++describe('whatsapp webhook handshake', () => {
++  it('returns the challenge when the token matches', () => {
++    assert.equal(
++      whatsappAdapter.verifyWebhookChallenge({
++        mode: 'subscribe',
++        token: process.env.WHATSAPP_VERIFY_TOKEN,
++        challenge: '12345',
++      }),
++      '12345'
++    );
++  });
++
++  it('refuses a wrong token or wrong mode', () => {
++    assert.equal(
++      whatsappAdapter.verifyWebhookChallenge({ mode: 'subscribe', token: 'nope', challenge: 'x' }),
++      null
++    );
++    assert.equal(
++      whatsappAdapter.verifyWebhookChallenge({
++        mode: 'unsubscribe',
++        token: process.env.WHATSAPP_VERIFY_TOKEN,
++        challenge: 'x',
++      }),
++      null
++    );
++  });
++});
++
++describe('whatsapp webhook parsing', () => {
++  const payload = {
++    object: 'whatsapp_business_account',
++    entry: [
++      {
++        id: 'WABA_ID',
++        changes: [
++          {
++            field: 'messages',
++            value: {
++              messaging_product: 'whatsapp',
++              contacts: [{ profile: { name: 'Ramji Pandey' }, wa_id: '919876543210' }],
++              messages: [
++                {
++                  from: '919876543210',
++                  id: 'wamid.ONE',
++                  timestamp: '1796470000',
++                  type: 'text',
++                  text: { body: 'Do you stock 40mm QUICKAIR pipe?' },
++                },
++              ],
++            },
++          },
++        ],
++      },
++    ],
++  };
++
++  it('pulls out the message, sender and contact name', () => {
++    const { messages } = parseWebhookPayload(payload);
++    assert.equal(messages.length, 1);
++    assert.equal(messages[0].from, '919876543210');
++    assert.equal(messages[0].body, 'Do you stock 40mm QUICKAIR pipe?');
++    assert.equal(messages[0].contactName, 'Ramji Pandey');
++    assert.equal(messages[0].waMessageId, 'wamid.ONE');
++  });
++
++  it('converts the unix timestamp to ISO', () => {
++    const { messages } = parseWebhookPayload(payload);
++    assert.equal(messages[0].timestamp, new Date(1796470000 * 1000).toISOString());
++  });
++
++  it('reads an interactive reply title as the body', () => {
++    const { messages } = parseWebhookPayload({
++      entry: [{ changes: [{ value: { messages: [{ from: '91', id: 'w2', type: 'interactive',
++        interactive: { button_reply: { title: 'Yes, send a quote' } } }] } }] }],
++    });
++    assert.equal(messages[0].body, 'Yes, send a quote');
++  });
++
++  it('pulls out delivery statuses', () => {
++    const { statuses } = parseWebhookPayload({
++      entry: [{ changes: [{ value: { statuses: [
++        { id: 'wamid.ONE', recipient_id: '919876543210', status: 'delivered', timestamp: '1796470100' },
++      ] } }] }],
++    });
++    assert.equal(statuses.length, 1);
++    assert.equal(statuses[0].status, 'delivered');
++  });
++
++  it('survives an empty or unexpected envelope', () => {
++    for (const bad of [null, {}, { entry: null }, { entry: [{}] }, { entry: [{ changes: [{}] }] }]) {
++      const out = parseWebhookPayload(bad);
++      assert.deepEqual(out, { messages: [], statuses: [] });
++    }
++  });
++});
++
++describe('24-hour customer window', () => {
++  const now = Date.UTC(2026, 11, 6, 12, 0, 0);
++
++  it('is open just inside 24 hours', () => {
++    assert.equal(isWithinCustomerWindow(new Date(now - CUSTOMER_WINDOW_MS + 60_000), now), true);
++  });
++
++  it('is closed just outside 24 hours', () => {
++    assert.equal(isWithinCustomerWindow(new Date(now - CUSTOMER_WINDOW_MS - 1), now), false);
++  });
++
++  it('is closed when the customer has never written', () => {
++    assert.equal(isWithinCustomerWindow(null, now), false);
++    assert.equal(isWithinCustomerWindow('not a date', now), false);
++  });
++});
+-- 
+2.43.0
+

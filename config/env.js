@@ -35,6 +35,15 @@ const envSchema = z.object({
   S3_ENDPOINT: optionalString,
   S3_ACCESS_KEY_ID: optionalString,
   S3_SECRET_ACCESS_KEY: optionalString,
+  WHATSAPP_ACCESS_TOKEN: optionalString,
+  WHATSAPP_PHONE_NUMBER_ID: optionalString,
+  WHATSAPP_BUSINESS_ACCOUNT_ID: optionalString,
+  // Chosen by us and echoed back to Meta during webhook verification.
+  WHATSAPP_VERIFY_TOKEN: optionalString,
+  // App Secret, used to verify the X-Hub-Signature-256 on every webhook.
+  WHATSAPP_APP_SECRET: optionalString,
+  WHATSAPP_GRAPH_VERSION: optionalString,
+  WHATSAPP_AUTO_REPLY: optionalString,
   TWILIO_ACCOUNT_SID: optionalString,
   TWILIO_AUTH_TOKEN: optionalString,
   TWILIO_WEBHOOK_SECRET: optionalString,
@@ -94,4 +103,8 @@ export const env = {
   ),
   HAS_SMTP: Boolean(raw.SMTP_HOST && raw.SMTP_FROM),
   HAS_RAZORPAY: Boolean(raw.RAZORPAY_KEY_ID && raw.RAZORPAY_KEY_SECRET),
+  HAS_WHATSAPP: Boolean(raw.WHATSAPP_ACCESS_TOKEN && raw.WHATSAPP_PHONE_NUMBER_ID),
+  WHATSAPP_GRAPH_VERSION: raw.WHATSAPP_GRAPH_VERSION || 'v21.0',
+  // Inbound messages are answered by the assistant unless this is 'false'.
+  WHATSAPP_AUTO_REPLY: raw.WHATSAPP_AUTO_REPLY !== 'false',
 };
