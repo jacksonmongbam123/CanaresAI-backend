@@ -27,6 +27,9 @@ const KNOWN_ERRORS = {
   131026: 'That number cannot receive WhatsApp messages — it may not be on WhatsApp.',
   131030:
     'That number is not on this app\'s allowed recipient list. While the app is in development, add it under WhatsApp > API Setup.',
+  131031:
+    'The WhatsApp Business Account is locked by Meta, so no message can be delivered. Check Account Quality in WhatsApp Manager and request a review there.',
+  131049: 'Meta held this message back to protect the user experience — a per-user marketing limit.',
   131051: 'Unsupported message type.',
   132000: 'The template exists but the number of variables supplied does not match it.',
   132001: 'No approved template with that name and language. hello_world exists only in en_US.',
@@ -35,6 +38,21 @@ const KNOWN_ERRORS = {
   100: 'Check WHATSAPP_PHONE_NUMBER_ID — this is what Meta returns when the id does not exist.',
   80007: 'Rate limit reached for this phone number.',
 };
+
+/**
+ * One sentence a person can act on, from Meta's own words plus our hint.
+ * Used for both a rejected send and a failed delivery: the second is the one
+ * that matters most, because the API already answered 200 and the message
+ * would otherwise sit at "sent" forever with no reason attached.
+ */
+export function describeGraphError(err) {
+  if (!err) return null;
+  const parts = [err.error_data?.details, err.message ?? err.title].filter(Boolean);
+  const hint = KNOWN_ERRORS[err.code];
+  if (hint) parts.push(hint);
+  const text = [...new Set(parts)].join(' — ');
+  return err.code ? `(#${err.code}) ${text}` : text || null;
+}
 
 function graphUrl(path) {
   return `${GRAPH}/${env.WHATSAPP_GRAPH_VERSION}/${path}`;
@@ -202,7 +220,7 @@ export function parseWebhookPayload(payload) {
           recipient: s.recipient_id,
           status: s.status,
           timestamp: s.timestamp ? new Date(Number(s.timestamp) * 1000).toISOString() : null,
-          errorMessage: s.errors?.[0]?.title ?? null,
+          errorMessage: describeGraphError(s.errors?.[0]),
         });
       }
     }
