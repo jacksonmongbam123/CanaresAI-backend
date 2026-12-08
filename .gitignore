@@ -17,3 +17,4 @@ backend/storage_private/
 npm-debug.log*
 .DS_Store
 Thumbs.db
+*.patch
