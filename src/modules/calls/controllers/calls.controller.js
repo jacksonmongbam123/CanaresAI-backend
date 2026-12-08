@@ -101,6 +101,21 @@ export const callsController = {
     }
   },
 
+  async webhookGather(req, res, next) {
+    try {
+      const fullUrl = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
+      const result = await callsService.handleGatherWebhook({
+        url: fullUrl,
+        signatureHeader: req.header('x-twilio-signature'),
+        payload: req.body || {},
+        requestId: req.requestId,
+      });
+      res.type('text/xml').status(200).send(result.twiml);
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async webhookStatus(req, res, next) {
     try {
       const fullUrl = `${req.protocol}://${req.get('host')}${req.originalUrl}`;

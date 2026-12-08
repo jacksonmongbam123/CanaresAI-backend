@@ -11,6 +11,14 @@ function escapeXml(value) {
     .replace(/'/g, '&apos;');
 }
 
+const VOICE = env.TELEPHONY_VOICE || 'Polly.Aditi';
+const LANGUAGE = env.TELEPHONY_LANGUAGE || 'en-IN';
+
+/** Every spoken line goes through here so the whole call keeps one voice. */
+function sayTag(text, { voice = VOICE, language = LANGUAGE } = {}) {
+  return `<Say voice="${escapeXml(voice)}" language="${escapeXml(language)}">${escapeXml(text)}</Say>`;
+}
+
 function twiml(...lines) {
   return ['<?xml version="1.0" encoding="UTF-8"?>', '<Response>', ...lines.map((l) => `  ${l}`), '</Response>'].join(
     '\n'
@@ -41,7 +49,7 @@ export const telephonyAdapter = {
    * transcribed and summarised; without it no transcript is ever produced for a real call.
    */
   buildVoiceGreetingTwiml(greetingText, recordingEnabled, recordingCallbackUrl) {
-    const say = `<Say voice="alice">${escapeXml(greetingText)}</Say>`;
+    const say = sayTag(greetingText);
     if (!recordingEnabled) {
       return twiml(say, '<Pause length="1" />');
     }
@@ -51,8 +59,51 @@ export const telephonyAdapter = {
     return twiml(say, `<Record maxLength="180" playBeep="true" transcribe="false"${callback} />`);
   },
 
+  /**
+   * A conversational turn: speak `prompt`, then listen for speech and POST the
+   * result to `actionUrl`.
+   *
+   * The trailing <Redirect> matters. When <Gather> times out with nothing heard,
+   * Twilio falls through to the next verb instead of calling `action`, so without
+   * it the call would simply go silent and hang up. The redirect re-enters our own
+   * handler with noinput incremented, which is how re-prompting works.
+   */
+  buildGatherTwiml({ prompt, actionUrl, noInputUrl, language = LANGUAGE, voice = VOICE, timeoutSeconds = 5 }) {
+    const say = prompt ? sayTag(prompt, { voice, language }) : '';
+    const gather = [
+      `<Gather input="speech" action="${escapeXml(actionUrl)}" method="POST"`,
+      ` speechTimeout="auto" speechModel="phone_call" timeout="${Number(timeoutSeconds)}"`,
+      ` language="${escapeXml(language)}">`,
+    ].join('');
+    const lines = [gather];
+    if (say) lines.push(`  ${say}`);
+    lines.push('</Gather>');
+    if (noInputUrl) {
+      lines.push(`<Redirect method="POST">${escapeXml(noInputUrl)}</Redirect>`);
+    } else {
+      lines.push('<Hangup />');
+    }
+    return twiml(...lines);
+  },
+
+  /**
+   * Used when the model is unreachable mid-conversation (quota, outage). Rather
+   * than dropping the caller, fall back to taking a recorded message, which the
+   * existing recording -> transcription -> summary pipeline already handles.
+   */
+  buildVoicemailFallbackTwiml(text, recordingCallbackUrl, language = LANGUAGE, voice = VOICE) {
+    const callback = recordingCallbackUrl
+      ? ` recordingStatusCallback="${escapeXml(recordingCallbackUrl)}" recordingStatusCallbackEvent="completed"`
+      : '';
+    return twiml(
+      sayTag(text, { voice, language }),
+      `<Record maxLength="120" playBeep="true" transcribe="false"${callback} />`,
+      '<Hangup />'
+    );
+  },
+
   buildSayAndHangupTwiml(text) {
-    return twiml(`<Say voice="alice">${escapeXml(text)}</Say>`, '<Hangup />');
+    return twiml(sayTag(text), '<Hangup />');
   },
 
   buildForwardTwiml(number) {

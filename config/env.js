@@ -49,6 +49,10 @@ const envSchema = z.object({
   TWILIO_ACCOUNT_SID: optionalString,
   TWILIO_AUTH_TOKEN: optionalString,
   TWILIO_WEBHOOK_SECRET: optionalString,
+  // Twilio retired the free "alice" voice in 2023 and silently remaps it; en-IN lands on a
+  // paid Polly voice. Naming the voice keeps that choice (and its cost) explicit.
+  TELEPHONY_VOICE: z.string().trim().default('Polly.Aditi'),
+  TELEPHONY_LANGUAGE: z.string().trim().default('en-IN'),
   GOOGLE_OAUTH_CLIENT_ID: optionalString,
   GOOGLE_OAUTH_CLIENT_SECRET: optionalString,
   GOOGLE_OAUTH_REDIRECT_URI: optionalString,

@@ -10,6 +10,8 @@ const callSettingsSchema = new Schema(
       default: 'Hello, the user is currently unavailable. This call may be recorded. How can I assist you?',
     },
     recordingConsentRequired: { type: Boolean, default: true },
+    // true: the assistant holds a spoken conversation. false: greet and record a message.
+    conversationMode: { type: Boolean, default: true },
     availabilityMode: {
       type: String,
       enum: ['always_ai', 'when_busy', 'outside_hours', 'disabled'],

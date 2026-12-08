@@ -224,7 +224,10 @@ describe('calls', () => {
   it('records, stores, transcribes and summarises a real inbound call', async () => {
     const user = await h.newUser();
     const number = '+15550009001';
-    await h.api('PUT', '/call-settings', { token: user.token, body: { assignedPhoneNumber: number } });
+    await h.api('PUT', '/call-settings', {
+      token: user.token,
+      body: { assignedPhoneNumber: number, conversationMode: false },
+    });
 
     const incoming = await h.twilio('incoming', { CallSid: 'CAreal1', To: number, From: '+919999900001' });
     assert.equal(incoming.status, 200);

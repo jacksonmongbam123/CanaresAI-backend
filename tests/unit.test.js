@@ -139,6 +139,31 @@ describe('telephony adapter', () => {
     assert.ok(xml.includes('recordingStatusCallback="https://x.example/cb?a=1&amp;b=2"'));
   });
 
+  it('builds a speech Gather with a no-input escape hatch', () => {
+    const xml = telephonyAdapter.buildGatherTwiml({
+      prompt: 'Tom & "Jerry" <b>',
+      actionUrl: 'https://x.example/gather?a=1&b=2',
+      noInputUrl: 'https://x.example/gather?noinput=1',
+    });
+    assert.ok(xml.includes('<Gather input="speech"'));
+    assert.ok(xml.includes('speechTimeout="auto"'));
+    assert.ok(xml.includes('action="https://x.example/gather?a=1&amp;b=2"'));
+    assert.ok(xml.includes('Tom &amp; &quot;Jerry&quot; &lt;b&gt;'));
+    // Without this, silence falls off the end of the document and the call dies.
+    assert.ok(xml.includes('<Redirect method="POST">https://x.example/gather?noinput=1</Redirect>'));
+  });
+
+  it('never emits the retired alice voice', () => {
+    const all = [
+      telephonyAdapter.buildGatherTwiml({ prompt: 'hi', actionUrl: 'https://x.example/g' }),
+      telephonyAdapter.buildSayAndHangupTwiml('bye'),
+      telephonyAdapter.buildVoiceGreetingTwiml('hello', false),
+      telephonyAdapter.buildVoicemailFallbackTwiml('leave a message', 'https://x.example/rec'),
+    ].join('\n');
+    assert.equal(/voice="alice"/.test(all), false, 'alice was retired in 2023 and remaps silently');
+    assert.ok(all.includes('voice="Polly.Aditi"'), 'the voice is named outright');
+  });
+
   it('verifies a Twilio signature', () => {
     const url = 'https://example.com/api/v1/webhooks/telephony/status';
     const payload = { CallSid: 'CA1', CallStatus: 'completed' };

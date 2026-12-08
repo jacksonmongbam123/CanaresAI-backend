@@ -22,7 +22,8 @@ function sampleFromSchema(schema, name, prompt) {
   }
   if (type === 'ARRAY') return [sampleFromSchema(schema.items || { type: 'STRING' }, name, prompt)];
   if (type === 'NUMBER' || type === 'INTEGER') return 0.91;
-  if (type === 'BOOLEAN') return true;
+  // endCall is steered by the dialogue so a test can run several turns and then close the call.
+  if (type === 'BOOLEAN') return name === 'endCall' ? /goodbye|bye now|that is all/i.test(prompt) : true;
   const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
   switch (name) {
     case 'scheduledAtUtc':
@@ -81,6 +82,11 @@ async function startFakeGemini() {
       // The real API rejects Word files sent as inline data
       if (inlineTypes.some((m) => m.includes('wordprocessingml'))) {
         json(400, { error: { code: 400, message: 'Unsupported MIME type', status: 'INVALID_ARGUMENT' } });
+        return;
+      }
+      // Lets a test exercise the path where the model is down mid-call.
+      if (/FORCEAIFAIL/.test(prompt)) {
+        json(503, { error: { code: 503, message: 'The model is overloaded. Please try again later.', status: 'UNAVAILABLE' } });
         return;
       }
       const schema = body.generationConfig?.responseSchema;

@@ -5,6 +5,7 @@ export const updateCallSettingsSchema = z.object({
   assignedPhoneNumber: z.string().max(32).nullable().optional(),
   greetingMessage: z.string().min(5).max(500).optional(),
   recordingConsentRequired: z.boolean().optional(),
+  conversationMode: z.boolean().optional(),
   availabilityMode: z.enum(['always_ai', 'when_busy', 'outside_hours', 'disabled']).optional(),
   fallbackNumber: z.string().max(32).nullable().optional(),
   allowedActions: z

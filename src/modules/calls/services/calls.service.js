@@ -7,6 +7,7 @@ import { emitToUser } from '../../../sockets/events.js';
 import { WebhookEventRepository } from '../../admin/admin.repository.js';
 import { CallSettingsRepository } from '../../call-assistant/callAssistant.repository.js';
 import { callAssistantService } from '../../call-assistant/services/callAssistant.service.js';
+import { callConversationService } from './callConversation.service.js';
 import {
   CallContactRepository,
   CallEventRepository,
@@ -266,6 +267,14 @@ export const callsService = {
 
     emitToUser(matchedSettings.userId, SOCKET_EVENTS.CALL_INCOMING, call);
 
+    // Conversation mode greets and then listens; voicemail mode greets and records.
+    if (matchedSettings.conversationMode !== false) {
+      return {
+        deduplicated: false,
+        twiml: callConversationService.buildOpeningTwiml(matchedSettings, params.url),
+      };
+    }
+
     return {
       deduplicated: false,
       twiml: telephonyAdapter.buildVoiceGreetingTwiml(
@@ -274,6 +283,30 @@ export const callsService = {
         webhookUrl(params.url, 'recording')
       ),
     };
+  },
+
+  /**
+   * A caller turn. Signature failures are rejected, but every other problem is
+   * answered with usable TwiML, because an error response here makes Twilio play
+   * its own "an application error has occurred" message and drop the call.
+   */
+  async handleGatherWebhook(params) {
+    if (
+      !telephonyAdapter.verifyTwilioSignature({
+        url: params.url,
+        payload: params.payload,
+        signatureHeader: params.signatureHeader,
+      })
+    ) {
+      throw new AppError(401, ERROR_CODES.WEBHOOK_VERIFICATION_FAILED, 'Invalid telephony webhook signature');
+    }
+
+    const twiml = await callConversationService.handleTurn({
+      url: params.url,
+      payload: params.payload,
+      requestId: params.requestId,
+    });
+    return { twiml };
   },
 
   async handleStatusWebhook(params) {
@@ -312,11 +345,14 @@ export const callsService = {
       );
       emitToUser(call.userId, SOCKET_EVENTS.CALL_STATUS, updated);
       if (mappedStatus === 'completed') {
-        await enqueueJob(QUEUES.AI_CALL, 'summarize-call', {
-          callId: String(call._id),
-          userId: call.userId,
-          analysisVersion: 1,
-        });
+        // Same jobId the conversation uses, so a call that already summarised
+        // itself at hangup does not get summarised a second time here.
+        await enqueueJob(
+          QUEUES.AI_CALL,
+          'summarize-call',
+          { callId: String(call._id), userId: call.userId, analysisVersion: 1 },
+          { jobId: `call-analysis-${String(call._id)}-v1` }
+        );
       }
     }
 
