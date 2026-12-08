@@ -1,0 +1,432 @@
+From 1d6d1a9f794e820a2de42b6e35363e68d8235a00 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 7 Dec 2026 20:57:06 -0800
+Subject: [PATCH] Scope WhatsApp data to the account that owns the inbox
+
+Every WhatsApp query ran unscoped, so any signed-in account could list
+every conversation and read every message. The model carried an
+ownerUserId field that nothing ever set or filtered on, which made it
+look handled.
+
+Conversations and messages now carry an owner and every read, write and
+send is scoped to it. Inbound messages have no app user attached, so they
+are filed under the account that owns this deployment's number, set by
+WHATSAPP_OWNER_EMAIL and otherwise inferred and logged.
+
+Messages that arrive before any account exists are stored unowned and
+adopted when the owner next opens the inbox, so nothing is lost or
+silently visible to the wrong person.
+---
+ .env.example                                  |   4 +
+ config/env.js                                 |   2 +
+ src/app.js                                    |   8 +
+ .../controllers/whatsapp.controller.js        |   6 +-
+ src/modules/whatsapp/models/whatsapp.model.js |   6 +-
+ .../whatsapp/services/whatsapp.service.js     | 170 ++++++++++++++++--
+ 6 files changed, 175 insertions(+), 21 deletions(-)
+
+diff --git a/.env.example b/.env.example
+index e343910..e8bb876 100644
+--- a/.env.example
++++ b/.env.example
+@@ -79,6 +79,10 @@ ADMIN_BOOTSTRAP_PASSCODE=
+ WHATSAPP_ACCESS_TOKEN=
+ WHATSAPP_PHONE_NUMBER_ID=
+ WHATSAPP_BUSINESS_ACCOUNT_ID=
++# The account that owns the shared WhatsApp inbox. Inbound messages are filed
++# under it, and only that account can read them. Leave blank and the oldest
++# admin is used, which is logged on every boot.
++WHATSAPP_OWNER_EMAIL=
+ # Any string you choose; echoed back to Meta when the webhook URL is saved
+ WHATSAPP_VERIFY_TOKEN=
+ # App Secret, used to verify X-Hub-Signature-256 on every webhook delivery
+diff --git a/config/env.js b/config/env.js
+index 7f53009..0cd4f85 100644
+--- a/config/env.js
++++ b/config/env.js
+@@ -44,6 +44,8 @@ const envSchema = z.object({
+   WHATSAPP_APP_SECRET: optionalString,
+   WHATSAPP_GRAPH_VERSION: optionalString,
+   WHATSAPP_AUTO_REPLY: optionalString,
++  // Which account owns the shared WhatsApp inbox; see whatsapp.service.js.
++  WHATSAPP_OWNER_EMAIL: optionalString,
+   TWILIO_ACCOUNT_SID: optionalString,
+   TWILIO_AUTH_TOKEN: optionalString,
+   TWILIO_WEBHOOK_SECRET: optionalString,
+diff --git a/src/app.js b/src/app.js
+index 2657500..39bd6ab 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -21,6 +21,7 @@ import documentsRoutes from './modules/documents/documents.routes.js';
+ import notificationsRoutes from './modules/notifications/notifications.routes.js';
+ import ocrRoutes from './modules/ocr/ocr.routes.js';
+ import notesRoutes from './modules/notes/notes.routes.js';
++import { claimUnownedThreads } from './modules/whatsapp/services/whatsapp.service.js';
+ import remindersRoutes from './modules/reminders/reminders.routes.js';
+ import razorpayWebhookRoutes from './modules/subscriptions/razorpayWebhook.routes.js';
+ import whatsappRoutes from './modules/whatsapp/whatsapp.routes.js';
+@@ -127,5 +128,12 @@ export function createBackendApp() {
+   });
+ 
+   app.use(errorHandler);
++  // One-off: file any WhatsApp threads stored before ownership existed.
++  claimUnownedThreads().catch((err) => {
++    logger.warn('Could not file pre-existing WhatsApp threads', {
++      error: err instanceof Error ? err.message : String(err),
++    });
++  });
++
+   return app;
+ }
+diff --git a/src/modules/whatsapp/controllers/whatsapp.controller.js b/src/modules/whatsapp/controllers/whatsapp.controller.js
+index 5e6a125..7c4caa8 100644
+--- a/src/modules/whatsapp/controllers/whatsapp.controller.js
++++ b/src/modules/whatsapp/controllers/whatsapp.controller.js
+@@ -17,9 +17,9 @@ export const whatsappController = {
+     }
+   },
+ 
+-  async listConversations(_req, res, next) {
++  async listConversations(req, res, next) {
+     try {
+-      sendSuccess(res, { conversations: await whatsappService.listConversations() });
++      sendSuccess(res, { conversations: await whatsappService.listConversations(req.user.id) });
+     } catch (err) {
+       next(err);
+     }
+@@ -27,7 +27,7 @@ export const whatsappController = {
+ 
+   async listMessages(req, res, next) {
+     try {
+-      sendSuccess(res, await whatsappService.listMessages(req.params.phone));
++      sendSuccess(res, await whatsappService.listMessages(req.user.id, req.params.phone));
+     } catch (err) {
+       next(err);
+     }
+diff --git a/src/modules/whatsapp/models/whatsapp.model.js b/src/modules/whatsapp/models/whatsapp.model.js
+index 829b433..d883776 100644
+--- a/src/modules/whatsapp/models/whatsapp.model.js
++++ b/src/modules/whatsapp/models/whatsapp.model.js
+@@ -22,6 +22,9 @@ const whatsappConversationSchema = new Schema(
+ 
+ const whatsappMessageSchema = new Schema(
+   {
++    // Carried on every message as well as the thread, so a message can never
++    // be read through a query that forgets to join its conversation.
++    ownerUserId: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
+     conversationId: { type: Schema.Types.ObjectId, ref: 'WhatsappConversation', required: true, index: true },
+     customerPhone: { type: String, required: true, index: true },
+     direction: { type: String, enum: ['inbound', 'outbound'], required: true },
+@@ -47,7 +50,8 @@ whatsappMessageSchema.index(
+   { waMessageId: 1 },
+   { unique: true, partialFilterExpression: { waMessageId: { $type: 'string' } } }
+ );
+-whatsappMessageSchema.index({ customerPhone: 1, createdAt: -1 });
++whatsappMessageSchema.index({ ownerUserId: 1, customerPhone: 1, createdAt: -1 });
++whatsappConversationSchema.index({ ownerUserId: 1, updatedAt: -1 });
+ 
+ export const WhatsappConversationModel =
+   mongoose.models.WhatsappConversation ||
+diff --git a/src/modules/whatsapp/services/whatsapp.service.js b/src/modules/whatsapp/services/whatsapp.service.js
+index cf0bcf7..83bd6e0 100644
+--- a/src/modules/whatsapp/services/whatsapp.service.js
++++ b/src/modules/whatsapp/services/whatsapp.service.js
+@@ -11,11 +11,120 @@ import {
+   WhatsappConversationRepository,
+   WhatsappMessageRepository,
+ } from '../whatsapp.repository.js';
++import { UserRepository } from '../../auth/auth.repository.js';
+ 
+ const PREVIEW_LENGTH = 160;
+ /** How much history the assistant is given when drafting a reply. */
+ const CONTEXT_MESSAGES = 10;
+ 
++/**
++ * The deployment holds one WhatsApp Business number, configured in the
++ * environment, so its inbox belongs to one account. Inbound messages arrive
++ * with no app user attached, and that owner is who they are filed under —
++ * every read is then scoped to the signed-in user, so a second account
++ * registering on this deployment sees an empty inbox rather than somebody
++ * else's customers.
++ *
++ * Set WHATSAPP_OWNER_EMAIL to say who that is. Without it the oldest admin
++ * is used, falling back to the oldest account; both are logged, because
++ * guessing wrong means filing a customer's messages under the wrong person.
++ */
++let cachedOwnerId;
++
++export async function resolveInboxOwnerId({ refresh = false } = {}) {
++  if (!refresh && cachedOwnerId !== undefined) return cachedOwnerId;
++
++  const configured = env.WHATSAPP_OWNER_EMAIL;
++  if (configured) {
++    const user = await UserRepository.findOne({ email: String(configured).toLowerCase().trim() });
++    if (user) {
++      cachedOwnerId = String(user._id);
++      return cachedOwnerId;
++    }
++    // Not cached either: the account may be created after this boot.
++    logger.warn('WHATSAPP_OWNER_EMAIL does not match any account', { email: configured });
++  }
++
++  const byRole = await WhatsappOwnerFallback.oldestAdmin();
++  if (byRole) {
++    logger.warn('WhatsApp inbox owner inferred from the oldest admin account', {
++      ownerUserId: String(byRole._id),
++      hint: 'Set WHATSAPP_OWNER_EMAIL to make this explicit.',
++    });
++    cachedOwnerId = String(byRole._id);
++    return cachedOwnerId;
++  }
++
++  const anyUser = await WhatsappOwnerFallback.oldestUser();
++  if (anyUser) {
++    logger.warn('WhatsApp inbox owner inferred from the oldest account', {
++      ownerUserId: String(anyUser._id),
++      hint: 'Set WHATSAPP_OWNER_EMAIL to make this explicit.',
++    });
++    cachedOwnerId = String(anyUser._id);
++    return cachedOwnerId;
++  }
++
++  /**
++   * Not cached. At boot there may be no accounts yet — the first person has
++   * not registered — and caching that would file every later message under
++   * nobody until the next restart. Only a real answer is worth keeping.
++   */
++  logger.error('No account to own the WhatsApp inbox yet; messages will be filed once one exists');
++  return null;
++}
++
++/** Split out so the lookups can be stubbed in tests. */
++export const WhatsappOwnerFallback = {
++  async oldestAdmin() {
++    const admins = await UserRepository.findMany(
++      { role: 'admin' },
++      { sort: { createdAt: 1 }, limit: 1 }
++    );
++    return admins[0] ?? null;
++  },
++  async oldestUser() {
++    const users = await UserRepository.findMany({}, { sort: { createdAt: 1 }, limit: 1 });
++    return users[0] ?? null;
++  },
++};
++
++/** Clears the cache; used by tests and after the owner is reconfigured. */
++export function resetInboxOwnerCache() {
++  cachedOwnerId = undefined;
++}
++
++/**
++ * Threads stored before ownership existed have no owner, so after this change
++ * nobody could read them. One idempotent pass files them under the resolved
++ * owner. Safe to run on every boot: once stamped, nothing matches again.
++ */
++export async function claimUnownedThreads() {
++  const ownerUserId = await resolveInboxOwnerId();
++  if (!ownerUserId) return { conversations: 0, messages: 0 };
++
++  let conversations = 0;
++  let messages = 0;
++
++  for (const c of await WhatsappConversationRepository.findMany({ ownerUserId: null }, { limit: 500 })) {
++    await WhatsappConversationRepository.updateOne({ _id: c._id }, { ownerUserId });
++    conversations += 1;
++  }
++  for (const m of await WhatsappMessageRepository.findMany({ ownerUserId: null }, { limit: 5000 })) {
++    await WhatsappMessageRepository.updateOne({ _id: m._id }, { ownerUserId });
++    messages += 1;
++  }
++
++  if (conversations || messages) {
++    logger.info('Filed pre-existing WhatsApp threads under the inbox owner', {
++      ownerUserId,
++      conversations,
++      messages,
++    });
++  }
++  return { conversations, messages };
++}
++
+ function preview(text) {
+   const clean = (text ?? '').replace(/\s+/g, ' ').trim();
+   return clean.length > PREVIEW_LENGTH ? `${clean.slice(0, PREVIEW_LENGTH - 1)}…` : clean;
+@@ -30,13 +139,13 @@ function normalisePhone(value) {
+   return digits;
+ }
+ 
+-async function getOrCreateConversation(customerPhone, { customerName } = {}) {
+-  const existing = await WhatsappConversationRepository.findOne({ customerPhone });
++async function getOrCreateConversation(ownerUserId, customerPhone, { customerName } = {}) {
++  const existing = await WhatsappConversationRepository.findOne({ ownerUserId, customerPhone });
+   if (existing) {
+     if (customerName && customerName !== existing.customerName) {
+       return (
+         (await WhatsappConversationRepository.updateOne(
+-          { _id: existing._id },
++          { _id: existing._id, ownerUserId },
+           { customerName }
+         )) ?? existing
+       );
+@@ -44,6 +153,7 @@ async function getOrCreateConversation(customerPhone, { customerName } = {}) {
+     return existing;
+   }
+   return WhatsappConversationRepository.create({
++    ownerUserId,
+     customerPhone,
+     customerName: customerName ?? null,
+     autoReplyEnabled: true,
+@@ -92,9 +202,18 @@ export const whatsappService = {
+     };
+   },
+ 
+-  async listConversations() {
++  async listConversations(userId) {
++    // A message can arrive before anyone has registered — on a fresh
++    // deployment, or before the owner account is created — and is stored
++    // unowned. The owner opening the inbox adopts whatever is waiting, so
++    // nothing stays invisible until the next restart.
++    const ownerUserId = await resolveInboxOwnerId();
++    if (ownerUserId && String(ownerUserId) === String(userId)) {
++      await claimUnownedThreads();
++    }
++
+     const conversations = await WhatsappConversationRepository.findMany(
+-      {},
++      { ownerUserId: userId },
+       { sort: { updatedAt: -1 }, limit: 100 }
+     );
+     return conversations.map((c) => ({
+@@ -104,17 +223,25 @@ export const whatsappService = {
+     }));
+   },
+ 
+-  async listMessages(customerPhone) {
++  async listMessages(userId, customerPhone) {
+     const phone = normalisePhone(customerPhone);
+-    const conversation = await WhatsappConversationRepository.findOne({ customerPhone: phone });
++    // Scoped by owner, so another account asking for the same phone number
++    // gets a 404 rather than somebody else's thread.
++    const conversation = await WhatsappConversationRepository.findOne({
++      ownerUserId: userId,
++      customerPhone: phone,
++    });
+     if (!conversation) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Conversation not found');
+ 
+     const messages = await WhatsappMessageRepository.findMany(
+-      { customerPhone: phone },
++      { ownerUserId: userId, customerPhone: phone },
+       { sort: { createdAt: 1 }, limit: 200 }
+     );
+ 
+-    await WhatsappConversationRepository.updateOne({ _id: conversation._id }, { unreadCount: 0 });
++    await WhatsappConversationRepository.updateOne(
++      { _id: conversation._id, ownerUserId: userId },
++      { unreadCount: 0 }
++    );
+ 
+     return {
+       conversation: { ...conversation, withinWindow: isWithinCustomerWindow(conversation.lastInboundAt) },
+@@ -137,7 +264,10 @@ export const whatsappService = {
+ 
+     // Validate before creating anything: a refused send must not leave an
+     // empty conversation sitting in the list.
+-    const existing = await WhatsappConversationRepository.findOne({ customerPhone: phone });
++    const existing = await WhatsappConversationRepository.findOne({
++      ownerUserId: userId,
++      customerPhone: phone,
++    });
+     if (!useTemplate && !isWithinCustomerWindow(existing?.lastInboundAt)) {
+       throw new AppError(
+         409,
+@@ -146,9 +276,10 @@ export const whatsappService = {
+       );
+     }
+ 
+-    const conversation = existing ?? (await getOrCreateConversation(phone));
++    const conversation = existing ?? (await getOrCreateConversation(userId, phone));
+ 
+     const record = await WhatsappMessageRepository.create({
++      ownerUserId: userId,
+       conversationId: conversation._id,
+       customerPhone: phone,
+       direction: 'outbound',
+@@ -164,11 +295,11 @@ export const whatsappService = {
+ 
+       const waMessageId = res?.messages?.[0]?.id ?? null;
+       const sent = await WhatsappMessageRepository.updateOne(
+-        { _id: record._id },
++        { _id: record._id, ownerUserId: userId },
+         { waMessageId, status: 'sent', sentAt: new Date().toISOString() }
+       );
+       await WhatsappConversationRepository.updateOne(
+-        { _id: conversation._id },
++        { _id: conversation._id, ownerUserId: userId },
+         {
+           ownerUserId: conversation.ownerUserId ?? userId,
+           lastOutboundAt: new Date().toISOString(),
+@@ -193,13 +324,16 @@ export const whatsappService = {
+    */
+   async handleWebhook(payload, requestId) {
+     const { messages, statuses } = parseWebhookPayload(payload);
++    // Inbound messages carry no app user, so they are filed under the
++    // account that owns this deployment's WhatsApp number.
++    const ownerUserId = await resolveInboxOwnerId();
+     let stored = 0;
+     let replied = 0;
+ 
+     for (const incoming of messages) {
+       try {
+         const phone = normalisePhone(incoming.from);
+-        const conversation = await getOrCreateConversation(phone, {
++        const conversation = await getOrCreateConversation(ownerUserId, phone, {
+           customerName: incoming.contactName,
+         });
+ 
+@@ -210,6 +344,7 @@ export const whatsappService = {
+         if (existing) continue;
+ 
+         await WhatsappMessageRepository.create({
++          ownerUserId,
+           conversationId: conversation._id,
+           customerPhone: phone,
+           direction: 'inbound',
+@@ -221,7 +356,7 @@ export const whatsappService = {
+         stored += 1;
+ 
+         await WhatsappConversationRepository.updateOne(
+-          { _id: conversation._id },
++          { _id: conversation._id, ownerUserId },
+           {
+             lastInboundAt: incoming.timestamp ?? new Date().toISOString(),
+             lastMessagePreview: preview(incoming.body ?? `[${incoming.type}]`),
+@@ -233,7 +368,7 @@ export const whatsappService = {
+         if (!replyable) continue;
+ 
+         const history = await WhatsappMessageRepository.findMany(
+-          { customerPhone: phone },
++          { ownerUserId, customerPhone: phone },
+           { sort: { createdAt: 1 }, limit: CONTEXT_MESSAGES }
+         );
+         const reply = await draftReply(conversation, history, requestId);
+@@ -241,6 +376,7 @@ export const whatsappService = {
+ 
+         const sent = await whatsappAdapter.sendText(phone, reply);
+         await WhatsappMessageRepository.create({
++          ownerUserId,
+           conversationId: conversation._id,
+           customerPhone: phone,
+           direction: 'outbound',
+@@ -252,7 +388,7 @@ export const whatsappService = {
+           sentAt: new Date().toISOString(),
+         });
+         await WhatsappConversationRepository.updateOne(
+-          { _id: conversation._id },
++          { _id: conversation._id, ownerUserId },
+           { lastOutboundAt: new Date().toISOString(), lastMessagePreview: preview(reply) }
+         );
+         replied += 1;
+-- 
+2.43.0
+

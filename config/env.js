@@ -44,6 +44,8 @@ const envSchema = z.object({
   WHATSAPP_APP_SECRET: optionalString,
   WHATSAPP_GRAPH_VERSION: optionalString,
   WHATSAPP_AUTO_REPLY: optionalString,
+  // Which account owns the shared WhatsApp inbox; see whatsapp.service.js.
+  WHATSAPP_OWNER_EMAIL: optionalString,
   TWILIO_ACCOUNT_SID: optionalString,
   TWILIO_AUTH_TOKEN: optionalString,
   TWILIO_WEBHOOK_SECRET: optionalString,

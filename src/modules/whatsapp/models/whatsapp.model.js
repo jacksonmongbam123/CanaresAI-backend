@@ -22,6 +22,9 @@ const whatsappConversationSchema = new Schema(
 
 const whatsappMessageSchema = new Schema(
   {
+    // Carried on every message as well as the thread, so a message can never
+    // be read through a query that forgets to join its conversation.
+    ownerUserId: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     conversationId: { type: Schema.Types.ObjectId, ref: 'WhatsappConversation', required: true, index: true },
     customerPhone: { type: String, required: true, index: true },
     direction: { type: String, enum: ['inbound', 'outbound'], required: true },
@@ -47,7 +50,8 @@ whatsappMessageSchema.index(
   { waMessageId: 1 },
   { unique: true, partialFilterExpression: { waMessageId: { $type: 'string' } } }
 );
-whatsappMessageSchema.index({ customerPhone: 1, createdAt: -1 });
+whatsappMessageSchema.index({ ownerUserId: 1, customerPhone: 1, createdAt: -1 });
+whatsappConversationSchema.index({ ownerUserId: 1, updatedAt: -1 });
 
 export const WhatsappConversationModel =
   mongoose.models.WhatsappConversation ||

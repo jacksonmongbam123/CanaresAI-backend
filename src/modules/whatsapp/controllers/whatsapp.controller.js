@@ -17,9 +17,9 @@ export const whatsappController = {
     }
   },
 
-  async listConversations(_req, res, next) {
+  async listConversations(req, res, next) {
     try {
-      sendSuccess(res, { conversations: await whatsappService.listConversations() });
+      sendSuccess(res, { conversations: await whatsappService.listConversations(req.user.id) });
     } catch (err) {
       next(err);
     }
@@ -27,7 +27,7 @@ export const whatsappController = {
 
   async listMessages(req, res, next) {
     try {
-      sendSuccess(res, await whatsappService.listMessages(req.params.phone));
+      sendSuccess(res, await whatsappService.listMessages(req.user.id, req.params.phone));
     } catch (err) {
       next(err);
     }

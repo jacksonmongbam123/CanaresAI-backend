@@ -21,6 +21,7 @@ import documentsRoutes from './modules/documents/documents.routes.js';
 import notificationsRoutes from './modules/notifications/notifications.routes.js';
 import ocrRoutes from './modules/ocr/ocr.routes.js';
 import notesRoutes from './modules/notes/notes.routes.js';
+import { claimUnownedThreads } from './modules/whatsapp/services/whatsapp.service.js';
 import remindersRoutes from './modules/reminders/reminders.routes.js';
 import razorpayWebhookRoutes from './modules/subscriptions/razorpayWebhook.routes.js';
 import whatsappRoutes from './modules/whatsapp/whatsapp.routes.js';
@@ -127,5 +128,12 @@ export function createBackendApp() {
   });
 
   app.use(errorHandler);
+  // One-off: file any WhatsApp threads stored before ownership existed.
+  claimUnownedThreads().catch((err) => {
+    logger.warn('Could not file pre-existing WhatsApp threads', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  });
+
   return app;
 }
