@@ -11,119 +11,10 @@ import {
   WhatsappConversationRepository,
   WhatsappMessageRepository,
 } from '../whatsapp.repository.js';
-import { UserRepository } from '../../auth/auth.repository.js';
 
 const PREVIEW_LENGTH = 160;
 /** How much history the assistant is given when drafting a reply. */
 const CONTEXT_MESSAGES = 10;
-
-/**
- * The deployment holds one WhatsApp Business number, configured in the
- * environment, so its inbox belongs to one account. Inbound messages arrive
- * with no app user attached, and that owner is who they are filed under —
- * every read is then scoped to the signed-in user, so a second account
- * registering on this deployment sees an empty inbox rather than somebody
- * else's customers.
- *
- * Set WHATSAPP_OWNER_EMAIL to say who that is. Without it the oldest admin
- * is used, falling back to the oldest account; both are logged, because
- * guessing wrong means filing a customer's messages under the wrong person.
- */
-let cachedOwnerId;
-
-export async function resolveInboxOwnerId({ refresh = false } = {}) {
-  if (!refresh && cachedOwnerId !== undefined) return cachedOwnerId;
-
-  const configured = env.WHATSAPP_OWNER_EMAIL;
-  if (configured) {
-    const user = await UserRepository.findOne({ email: String(configured).toLowerCase().trim() });
-    if (user) {
-      cachedOwnerId = String(user._id);
-      return cachedOwnerId;
-    }
-    // Not cached either: the account may be created after this boot.
-    logger.warn('WHATSAPP_OWNER_EMAIL does not match any account', { email: configured });
-  }
-
-  const byRole = await WhatsappOwnerFallback.oldestAdmin();
-  if (byRole) {
-    logger.warn('WhatsApp inbox owner inferred from the oldest admin account', {
-      ownerUserId: String(byRole._id),
-      hint: 'Set WHATSAPP_OWNER_EMAIL to make this explicit.',
-    });
-    cachedOwnerId = String(byRole._id);
-    return cachedOwnerId;
-  }
-
-  const anyUser = await WhatsappOwnerFallback.oldestUser();
-  if (anyUser) {
-    logger.warn('WhatsApp inbox owner inferred from the oldest account', {
-      ownerUserId: String(anyUser._id),
-      hint: 'Set WHATSAPP_OWNER_EMAIL to make this explicit.',
-    });
-    cachedOwnerId = String(anyUser._id);
-    return cachedOwnerId;
-  }
-
-  /**
-   * Not cached. At boot there may be no accounts yet — the first person has
-   * not registered — and caching that would file every later message under
-   * nobody until the next restart. Only a real answer is worth keeping.
-   */
-  logger.error('No account to own the WhatsApp inbox yet; messages will be filed once one exists');
-  return null;
-}
-
-/** Split out so the lookups can be stubbed in tests. */
-export const WhatsappOwnerFallback = {
-  async oldestAdmin() {
-    const admins = await UserRepository.findMany(
-      { role: 'admin' },
-      { sort: { createdAt: 1 }, limit: 1 }
-    );
-    return admins[0] ?? null;
-  },
-  async oldestUser() {
-    const users = await UserRepository.findMany({}, { sort: { createdAt: 1 }, limit: 1 });
-    return users[0] ?? null;
-  },
-};
-
-/** Clears the cache; used by tests and after the owner is reconfigured. */
-export function resetInboxOwnerCache() {
-  cachedOwnerId = undefined;
-}
-
-/**
- * Threads stored before ownership existed have no owner, so after this change
- * nobody could read them. One idempotent pass files them under the resolved
- * owner. Safe to run on every boot: once stamped, nothing matches again.
- */
-export async function claimUnownedThreads() {
-  const ownerUserId = await resolveInboxOwnerId();
-  if (!ownerUserId) return { conversations: 0, messages: 0 };
-
-  let conversations = 0;
-  let messages = 0;
-
-  for (const c of await WhatsappConversationRepository.findMany({ ownerUserId: null }, { limit: 500 })) {
-    await WhatsappConversationRepository.updateOne({ _id: c._id }, { ownerUserId });
-    conversations += 1;
-  }
-  for (const m of await WhatsappMessageRepository.findMany({ ownerUserId: null }, { limit: 5000 })) {
-    await WhatsappMessageRepository.updateOne({ _id: m._id }, { ownerUserId });
-    messages += 1;
-  }
-
-  if (conversations || messages) {
-    logger.info('Filed pre-existing WhatsApp threads under the inbox owner', {
-      ownerUserId,
-      conversations,
-      messages,
-    });
-  }
-  return { conversations, messages };
-}
 
 function preview(text) {
   const clean = (text ?? '').replace(/\s+/g, ' ').trim();
@@ -140,40 +31,26 @@ function normalisePhone(value) {
 }
 
 /**
- * Finds the thread for a customer, whoever owns it.
+ * The WhatsApp inbox is shared.
  *
- * There is one WhatsApp number and therefore one thread per customer. Looking
- * it up by owner as well as number forks a second, parallel thread whenever
- * the resolved inbox owner differs from the account that started the
- * conversation — the inbound message then lands somewhere nobody is looking,
- * while delivery statuses keep updating the visible thread and make it seem
- * as though the webhook is broken.
+ * There is one business number, so there is one set of customer
+ * conversations and every signed-in account sees all of them, the way a
+ * shared support inbox works. Outbound messages still record which account
+ * sent them, so a reply can be attributed, but nothing is hidden from a
+ * colleague.
+ *
+ * Deliberately unlike notes and the assistant thread, which are one
+ * person's own and stay private to them.
  */
-async function getOrCreateInboundConversation(ownerUserId, customerPhone, { customerName } = {}) {
-  const existing = await WhatsappConversationRepository.findOne({ customerPhone });
-  if (existing) {
-    const updates = {};
-    if (customerName && customerName !== existing.customerName) updates.customerName = customerName;
-    // Adopt a thread nobody owns yet; never take one that belongs to someone.
-    if (!existing.ownerUserId && ownerUserId) updates.ownerUserId = ownerUserId;
-    if (Object.keys(updates).length === 0) return existing;
-    return (await WhatsappConversationRepository.updateOne({ _id: existing._id }, updates)) ?? existing;
-  }
-  return WhatsappConversationRepository.create({
-    ownerUserId,
-    customerPhone,
-    customerName: customerName ?? null,
-    autoReplyEnabled: true,
-  });
-}
 
-async function getOrCreateConversation(ownerUserId, customerPhone, { customerName } = {}) {
-  const existing = await WhatsappConversationRepository.findOne({ ownerUserId, customerPhone });
+/** One thread per customer number, shared by everyone. */
+async function getOrCreateConversation(customerPhone, { customerName } = {}) {
+  const existing = await WhatsappConversationRepository.findOne({ customerPhone });
   if (existing) {
     if (customerName && customerName !== existing.customerName) {
       return (
         (await WhatsappConversationRepository.updateOne(
-          { _id: existing._id, ownerUserId },
+          { _id: existing._id },
           { customerName }
         )) ?? existing
       );
@@ -181,7 +58,6 @@ async function getOrCreateConversation(ownerUserId, customerPhone, { customerNam
     return existing;
   }
   return WhatsappConversationRepository.create({
-    ownerUserId,
     customerPhone,
     customerName: customerName ?? null,
     autoReplyEnabled: true,
@@ -230,18 +106,13 @@ export const whatsappService = {
     };
   },
 
-  async listConversations(userId) {
+  async listConversations() {
     // A message can arrive before anyone has registered — on a fresh
     // deployment, or before the owner account is created — and is stored
     // unowned. The owner opening the inbox adopts whatever is waiting, so
     // nothing stays invisible until the next restart.
-    const ownerUserId = await resolveInboxOwnerId();
-    if (ownerUserId && String(ownerUserId) === String(userId)) {
-      await claimUnownedThreads();
-    }
-
     const conversations = await WhatsappConversationRepository.findMany(
-      { ownerUserId: userId },
+      {},
       { sort: { updatedAt: -1 }, limit: 100 }
     );
     return conversations.map((c) => ({
@@ -251,25 +122,17 @@ export const whatsappService = {
     }));
   },
 
-  async listMessages(userId, customerPhone) {
+  async listMessages(customerPhone) {
     const phone = normalisePhone(customerPhone);
-    // Scoped by owner, so another account asking for the same phone number
-    // gets a 404 rather than somebody else's thread.
-    const conversation = await WhatsappConversationRepository.findOne({
-      ownerUserId: userId,
-      customerPhone: phone,
-    });
+    const conversation = await WhatsappConversationRepository.findOne({ customerPhone: phone });
     if (!conversation) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Conversation not found');
 
     const messages = await WhatsappMessageRepository.findMany(
-      { ownerUserId: userId, customerPhone: phone },
+      { customerPhone: phone },
       { sort: { createdAt: 1 }, limit: 200 }
     );
 
-    await WhatsappConversationRepository.updateOne(
-      { _id: conversation._id, ownerUserId: userId },
-      { unreadCount: 0 }
-    );
+    await WhatsappConversationRepository.updateOne({ _id: conversation._id }, { unreadCount: 0 });
 
     return {
       conversation: { ...conversation, withinWindow: isWithinCustomerWindow(conversation.lastInboundAt) },
@@ -292,10 +155,7 @@ export const whatsappService = {
 
     // Validate before creating anything: a refused send must not leave an
     // empty conversation sitting in the list.
-    const existing = await WhatsappConversationRepository.findOne({
-      ownerUserId: userId,
-      customerPhone: phone,
-    });
+    const existing = await WhatsappConversationRepository.findOne({ customerPhone: phone });
     if (!useTemplate && !isWithinCustomerWindow(existing?.lastInboundAt)) {
       throw new AppError(
         409,
@@ -304,9 +164,10 @@ export const whatsappService = {
       );
     }
 
-    const conversation = existing ?? (await getOrCreateConversation(userId, phone));
+    const conversation = existing ?? (await getOrCreateConversation(phone));
 
     const record = await WhatsappMessageRepository.create({
+      // Who sent it, for attribution; it does not restrict who can read it.
       ownerUserId: userId,
       conversationId: conversation._id,
       customerPhone: phone,
@@ -323,13 +184,12 @@ export const whatsappService = {
 
       const waMessageId = res?.messages?.[0]?.id ?? null;
       const sent = await WhatsappMessageRepository.updateOne(
-        { _id: record._id, ownerUserId: userId },
+        { _id: record._id },
         { waMessageId, status: 'sent', sentAt: new Date().toISOString() }
       );
       await WhatsappConversationRepository.updateOne(
-        { _id: conversation._id, ownerUserId: userId },
+        { _id: conversation._id },
         {
-          ownerUserId: conversation.ownerUserId ?? userId,
           lastOutboundAt: new Date().toISOString(),
           lastMessagePreview: preview(record.body),
         }
@@ -372,25 +232,19 @@ export const whatsappService = {
     });
     // Inbound messages carry no app user, so they are filed under the
     // account that owns this deployment's WhatsApp number.
-    const ownerUserId = await resolveInboxOwnerId();
     let stored = 0;
     let replied = 0;
 
     for (const incoming of messages) {
       try {
         const phone = normalisePhone(incoming.from);
-        const conversation = await getOrCreateInboundConversation(ownerUserId, phone, {
+        const conversation = await getOrCreateConversation(phone, {
           customerName: incoming.contactName,
         });
-        // File the message under whoever owns the thread, so it appears in
-        // the conversation the user is actually looking at.
-        const threadOwner = conversation.ownerUserId ?? ownerUserId;
         logger.info('WhatsApp inbound filed', {
           requestId,
           from: phone,
-          resolvedOwner: ownerUserId ? String(ownerUserId) : null,
           conversationId: String(conversation._id),
-          conversationOwner: conversation.ownerUserId ? String(conversation.ownerUserId) : null,
         });
 
         // The unique index on waMessageId makes a redelivery a no-op.
@@ -400,7 +254,6 @@ export const whatsappService = {
         if (existing) continue;
 
         await WhatsappMessageRepository.create({
-          ownerUserId: threadOwner,
           conversationId: conversation._id,
           customerPhone: phone,
           direction: 'inbound',
@@ -424,7 +277,7 @@ export const whatsappService = {
         if (!replyable) continue;
 
         const history = await WhatsappMessageRepository.findMany(
-          { ownerUserId: threadOwner, customerPhone: phone },
+          { customerPhone: phone },
           { sort: { createdAt: 1 }, limit: CONTEXT_MESSAGES }
         );
         const reply = await draftReply(conversation, history, requestId);
@@ -432,7 +285,6 @@ export const whatsappService = {
 
         const sent = await whatsappAdapter.sendText(phone, reply);
         await WhatsappMessageRepository.create({
-          ownerUserId: threadOwner,
           conversationId: conversation._id,
           customerPhone: phone,
           direction: 'outbound',
