@@ -139,6 +139,34 @@ function normalisePhone(value) {
   return digits;
 }
 
+/**
+ * Finds the thread for a customer, whoever owns it.
+ *
+ * There is one WhatsApp number and therefore one thread per customer. Looking
+ * it up by owner as well as number forks a second, parallel thread whenever
+ * the resolved inbox owner differs from the account that started the
+ * conversation — the inbound message then lands somewhere nobody is looking,
+ * while delivery statuses keep updating the visible thread and make it seem
+ * as though the webhook is broken.
+ */
+async function getOrCreateInboundConversation(ownerUserId, customerPhone, { customerName } = {}) {
+  const existing = await WhatsappConversationRepository.findOne({ customerPhone });
+  if (existing) {
+    const updates = {};
+    if (customerName && customerName !== existing.customerName) updates.customerName = customerName;
+    // Adopt a thread nobody owns yet; never take one that belongs to someone.
+    if (!existing.ownerUserId && ownerUserId) updates.ownerUserId = ownerUserId;
+    if (Object.keys(updates).length === 0) return existing;
+    return (await WhatsappConversationRepository.updateOne({ _id: existing._id }, updates)) ?? existing;
+  }
+  return WhatsappConversationRepository.create({
+    ownerUserId,
+    customerPhone,
+    customerName: customerName ?? null,
+    autoReplyEnabled: true,
+  });
+}
+
 async function getOrCreateConversation(ownerUserId, customerPhone, { customerName } = {}) {
   const existing = await WhatsappConversationRepository.findOne({ ownerUserId, customerPhone });
   if (existing) {
@@ -324,6 +352,24 @@ export const whatsappService = {
    */
   async handleWebhook(payload, requestId) {
     const { messages, statuses } = parseWebhookPayload(payload);
+
+    /**
+     * Logged for every delivery. Without this there is no way to tell a
+     * webhook that never arrived from one that arrived and was discarded,
+     * which is exactly the question that matters when inbound messages go
+     * missing while delivery statuses keep working.
+     */
+    const fields = (payload?.entry ?? [])
+      .flatMap((e) => e?.changes ?? [])
+      .map((c) => c?.field)
+      .filter(Boolean);
+    logger.info('WhatsApp webhook received', {
+      requestId,
+      fields,
+      messageCount: messages.length,
+      statusCount: statuses.length,
+      from: messages.map((m) => m.from),
+    });
     // Inbound messages carry no app user, so they are filed under the
     // account that owns this deployment's WhatsApp number.
     const ownerUserId = await resolveInboxOwnerId();
@@ -333,8 +379,18 @@ export const whatsappService = {
     for (const incoming of messages) {
       try {
         const phone = normalisePhone(incoming.from);
-        const conversation = await getOrCreateConversation(ownerUserId, phone, {
+        const conversation = await getOrCreateInboundConversation(ownerUserId, phone, {
           customerName: incoming.contactName,
+        });
+        // File the message under whoever owns the thread, so it appears in
+        // the conversation the user is actually looking at.
+        const threadOwner = conversation.ownerUserId ?? ownerUserId;
+        logger.info('WhatsApp inbound filed', {
+          requestId,
+          from: phone,
+          resolvedOwner: ownerUserId ? String(ownerUserId) : null,
+          conversationId: String(conversation._id),
+          conversationOwner: conversation.ownerUserId ? String(conversation.ownerUserId) : null,
         });
 
         // The unique index on waMessageId makes a redelivery a no-op.
@@ -344,7 +400,7 @@ export const whatsappService = {
         if (existing) continue;
 
         await WhatsappMessageRepository.create({
-          ownerUserId,
+          ownerUserId: threadOwner,
           conversationId: conversation._id,
           customerPhone: phone,
           direction: 'inbound',
@@ -356,7 +412,7 @@ export const whatsappService = {
         stored += 1;
 
         await WhatsappConversationRepository.updateOne(
-          { _id: conversation._id, ownerUserId },
+          { _id: conversation._id },
           {
             lastInboundAt: incoming.timestamp ?? new Date().toISOString(),
             lastMessagePreview: preview(incoming.body ?? `[${incoming.type}]`),
@@ -368,7 +424,7 @@ export const whatsappService = {
         if (!replyable) continue;
 
         const history = await WhatsappMessageRepository.findMany(
-          { ownerUserId, customerPhone: phone },
+          { ownerUserId: threadOwner, customerPhone: phone },
           { sort: { createdAt: 1 }, limit: CONTEXT_MESSAGES }
         );
         const reply = await draftReply(conversation, history, requestId);
@@ -376,7 +432,7 @@ export const whatsappService = {
 
         const sent = await whatsappAdapter.sendText(phone, reply);
         await WhatsappMessageRepository.create({
-          ownerUserId,
+          ownerUserId: threadOwner,
           conversationId: conversation._id,
           customerPhone: phone,
           direction: 'outbound',
@@ -388,14 +444,17 @@ export const whatsappService = {
           sentAt: new Date().toISOString(),
         });
         await WhatsappConversationRepository.updateOne(
-          { _id: conversation._id, ownerUserId },
+          { _id: conversation._id },
           { lastOutboundAt: new Date().toISOString(), lastMessagePreview: preview(reply) }
         );
         replied += 1;
       } catch (err) {
         // One bad message must not stop the rest of the batch.
         logger.warn('WhatsApp inbound handling failed', {
+          requestId,
+          from: incoming?.from,
           error: err instanceof Error ? err.message : String(err),
+          stack: err instanceof Error ? err.stack?.split('\n').slice(0, 3).join(' | ') : undefined,
         });
       }
     }
