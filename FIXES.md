@@ -61,6 +61,19 @@ How each item was established:
 - **[N] Twilio webhooks were also throttled by the general 240/minute API limit.**
 - **[N] `Dockerfile`, `docker-compose.yml` and the README pointed at a `backend/` folder that does
   not exist.** The Docker build was rewritten but not run.
+- **[C] The AI-token quota was defined but never enforced.** `plans.js` declared
+  `maxAiTokensPerMonth` for every plan, but `subscriptions.service.js`'s `assertQuota` had no
+  branch that checked it — a user could exceed their plan's token allowance indefinitely. Added
+  the missing check (`assertQuota('ai_tokens', ...)`), and wired it into the one new call path
+  that generates agent turns (`aiGateway.generateWithTools`). Not retrofitted onto the other
+  existing generation methods (`generateText`, `generateStructuredOutput`, `classifyIntent`), to
+  avoid changing behavior for features this pass didn't touch.
+- **[C] Usage summing was unbounded.** `getUsageSummary` loaded every `UsageLog` row a user had
+  ever accumulated and summed them in memory on every quota check — a correctness risk (plan
+  periods were never actually isolated) and a growing cost with no cap, made worse once an
+  agent can multiply model calls within a single request. Scoped the query to the current
+  billing period (`createdAt >= currentPeriodStart`, matching the pattern already used
+  elsewhere for OCR's 30-day window) plus a hard `limit: 20000` safety cap.
 
 ## MongoDB mode (not run against a live database)
 
@@ -74,8 +87,9 @@ How each item was established:
 
 ## Tests
 
-`npm test` runs 39 automated tests (about 15 seconds, no external services). They start the real
-server with local stand-ins for Gemini, Twilio recordings and SMTP.
+`npm test` runs 114 automated tests (about 40 seconds, no external services). They start the
+real server with local stand-ins for Gemini, Twilio recordings and SMTP. See `AGENT.md` for the
+32 tests covering the agent execution engine added in this pass.
 
 ## Known gaps, not changed
 

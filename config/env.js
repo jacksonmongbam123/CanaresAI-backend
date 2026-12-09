@@ -68,6 +68,13 @@ const envSchema = z.object({
   RAZORPAY_WEBHOOK_SECRET: optionalString,
   RAZORPAY_API_BASE_URL: z.string().trim().default('https://api.razorpay.com/v1'),
   ADMIN_BOOTSTRAP_PASSCODE: optionalString,
+  // Agent engine (src/services/agent). Disabled by default; each phase ships behind this flag.
+  AGENT_ENABLED: optionalString,
+  AGENT_MAX_STEPS: z.coerce.number().int().positive().default(8),
+  AGENT_MAX_TOOL_CALLS: z.coerce.number().int().positive().default(12),
+  AGENT_RUN_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
+  AGENT_APPROVAL_TTL_HOURS: z.coerce.number().int().positive().default(24),
+  AGENT_MAX_CONCURRENT_RUNS: z.coerce.number().int().positive().default(2),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -113,4 +120,9 @@ export const env = {
   WHATSAPP_GRAPH_VERSION: raw.WHATSAPP_GRAPH_VERSION || 'v21.0',
   // Inbound messages are answered by the assistant unless this is 'false'.
   WHATSAPP_AUTO_REPLY: raw.WHATSAPP_AUTO_REPLY !== 'false',
+  // Durable pause/resume and crash recovery need a real database and queue; off by
+  // default even when the flag is set, unless both are configured (or this is a test run).
+  AGENT_ENABLED:
+    raw.AGENT_ENABLED === 'true' &&
+    (raw.NODE_ENV === 'test' || (raw.MONGODB_URI.length > 0 && raw.REDIS_URL.length > 0)),
 };

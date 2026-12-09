@@ -1,0 +1,47 @@
+import { Type } from '@google/genai';
+import { aiGateway } from '../ai/ai.gateway.js';
+import { logger } from '../../utils/logger.js';
+
+const planSchema = {
+  type: Type.OBJECT,
+  properties: {
+    multiStep: { type: Type.BOOLEAN, description: 'True if this request plausibly needs more than one tool call.' },
+    steps: {
+      type: Type.ARRAY,
+      description: 'Ordered, short plan. Empty for a single-step or purely conversational request.',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          description: { type: Type.STRING, description: 'What this step accomplishes, in a few words.' },
+          riskHint: { type: Type.STRING, enum: ['read', 'write', 'sensitive'], description: 'Best guess at this step\'s risk tier.' },
+        },
+        required: ['description'],
+      },
+    },
+  },
+  required: ['multiStep', 'steps'],
+};
+
+/**
+ * Cheap, conditional planning call (report section 4.3 item 3). A failure
+ * here must never block the run — the orchestrator loop works fine without
+ * a plan, which just stops being shown to the user as structure. This is
+ * the same fail-open approach already used elsewhere in this codebase for
+ * non-critical structured calls.
+ */
+export async function planGoal(goal, { userId, requestId, runId } = {}) {
+  try {
+    const res = await aiGateway.generateStructuredOutput(
+      planSchema,
+      `User request: "${goal}"\n\nDecide whether this plausibly needs multiple tool calls, and if so, sketch a short ordered plan.`,
+      { userId, requestId, operation: 'agent.plan', thinkingLevel: 'LOW' }
+    );
+    return res.output;
+  } catch (err) {
+    logger.warn('Agent planning call failed; continuing without a structured plan', {
+      runId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return { multiStep: false, steps: [] };
+  }
+}

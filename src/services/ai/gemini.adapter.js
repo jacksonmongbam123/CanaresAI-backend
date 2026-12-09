@@ -106,7 +106,97 @@ function mapThinkingLevel(level) {
   }
 }
 
+/**
+ * Races a promise against a wall-clock timeout. The underlying HTTP call is not
+ * aborted (the SDK's abort-signal support was not something Phase 0 could verify
+ * against the live API), so on timeout the call may still complete in the
+ * background; the caller simply stops waiting and treats it as failed. This is
+ * the same trade-off the orchestrator already makes for a whole run.
+ */
+function withTimeout(promise, timeoutMs, onTimeoutMessage) {
+  if (!timeoutMs) return promise;
+  let timer;
+  const timeout = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(new AppError(504, ERROR_CODES.AI_PROVIDER_ERROR, onTimeoutMessage)), timeoutMs);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 export const geminiAdapter = {
+  /**
+   * Multi-turn, function-calling-capable call used only by the agent engine.
+   * `contents` is the full running conversation (system rules live in
+   * `systemInstruction`, not as a content entry); `tools` is an array of
+   * Gemini function declarations built by the tool registry. Returns any
+   * function calls the model proposed plus whatever plain text it produced,
+   * and real token usage when the API reports it (falling back to the same
+   * character-based estimate the rest of this adapter uses).
+   *
+   * Whether the model configured via AI_DEFAULT_TEXT_MODEL actually supports
+   * function calling has not been verified against the live API from here
+   * (see AGENT.md "Known open risks") — this method is written to the
+   * documented Gemini function-calling contract and fails closed (no
+   * function calls, verification catches the stall) if the model ignores it.
+   */
+  async generateWithTools({ contents, tools, systemInstruction, toolConfig } = {}, options = {}) {
+    const start = Date.now();
+    const ai = getGeminiClient();
+    const model = options.model || env.AI_DEFAULT_TEXT_MODEL || 'gemini-4-hydrogen';
+
+    try {
+      const call = generateContentWithRetry(ai, {
+        model,
+        contents,
+        config: {
+          ...(systemInstruction ? { systemInstruction } : {}),
+          ...(tools?.length ? { tools: [{ functionDeclarations: tools }] } : {}),
+          ...(toolConfig ? { toolConfig } : {}),
+        },
+      });
+      const response = await withTimeout(call, options.timeoutMs, 'Model turn timed out');
+
+      const candidate = response.candidates?.[0];
+      const parts = candidate?.content?.parts ?? [];
+      const functionCalls = parts
+        .filter((p) => p && p.functionCall)
+        .map((p) => ({ name: p.functionCall.name, args: p.functionCall.args ?? {} }));
+      const text = parts
+        .filter((p) => p && typeof p.text === 'string')
+        .map((p) => p.text)
+        .join('') || (functionCalls.length ? '' : response.text ?? '');
+
+      const latencyMs = Date.now() - start;
+      const usage = response.usageMetadata;
+      const estimatedTokens = Math.ceil((JSON.stringify(contents).length + text.length) / 4);
+      const totalTokens = Number.isFinite(usage?.totalTokenCount) ? usage.totalTokenCount : estimatedTokens;
+
+      logger.info('AI gateway generateWithTools completed', {
+        provider: 'gemini',
+        model,
+        latencyMs,
+        functionCallCount: functionCalls.length,
+        totalTokens,
+        requestId: options.requestId,
+      });
+
+      return {
+        output: { functionCalls, text },
+        functionCalls,
+        text,
+        finishReason: candidate?.finishReason ?? null,
+        provider: 'gemini',
+        model,
+        latencyMs,
+        estimatedTokens: totalTokens,
+      };
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.error('Gemini generateWithTools error', { error: msg, model, requestId: options.requestId });
+      throw new AppError(502, ERROR_CODES.AI_PROVIDER_ERROR, `AI tool-calling generation failed: ${msg}`);
+    }
+  },
+
   async generateText(input, options = {}) {
     const start = Date.now();
     const ai = getGeminiClient();

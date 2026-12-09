@@ -22,6 +22,10 @@ export async function enqueueJob(queueName, jobName, data, options = {}) {
     await bullQueue.add(jobName, data, {
       ...(options.jobId ? { jobId: toBullJobId(options.jobId) } : {}),
       ...(options.delayMs && options.delayMs > 0 ? { delay: options.delayMs } : {}),
+      // Per-call override of the queue default (4 attempts). The agent queue passes
+      // attempts: 1 because the engine owns its own retries and a BullMQ-level replay
+      // of a step would duplicate whatever side effect it already performed.
+      ...(options.attempts ? { attempts: options.attempts } : {}),
     });
     logger.debug('Enqueued BullMQ job', { queueName, jobName, jobId: options.jobId, delayMs: options.delayMs });
     return;

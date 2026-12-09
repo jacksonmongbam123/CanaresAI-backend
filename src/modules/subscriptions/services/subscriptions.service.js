@@ -7,6 +7,7 @@ import { auditService } from '../../../services/audit/audit.service.js';
 import { DocumentRepository } from '../../documents/documents.repository.js';
 import { OcrJobRepository } from '../../ocr/ocr.repository.js';
 import { ReminderRepository } from '../../reminders/reminders.repository.js';
+import { AgentRunRepository } from '../../agent/agent.repository.js';
 import {
   PaymentRepository,
   SubscriptionRepository,
@@ -32,12 +33,26 @@ export const subscriptionsService = {
       });
     }
     const plan = SUBSCRIPTION_PLANS[sub.planId] || SUBSCRIPTION_PLANS.free;
-    const usage = await this.getUsageSummary(userId);
+    const usage = await this.getUsageSummary(userId, sub.currentPeriodStart);
     return { subscription: sub, plan, usage };
   },
 
-  async getUsageSummary(userId) {
-    const [documentsCount, ocrCount, remindersCount, logs] = await Promise.all([
+  /**
+   * `periodStart` bounds the ai_tokens sum to the caller's own current billing
+   * period. Previously this loaded every UsageLog row ever written for the
+   * user and summed in memory on every call that touches quota — unbounded
+   * and, for an agent run that logs one row per model call, a fast-growing
+   * per-request cost. `limit` is a hard safety cap so a user who has somehow
+   * accumulated an extreme number of rows this period cannot make a single
+   * request scan without bound.
+   */
+  async getUsageSummary(userId, periodStart) {
+    const aiTokenFilter = { userId, category: 'ai_tokens' };
+    if (periodStart) aiTokenFilter.createdAt = { $gte: periodStart };
+    const agentRunFilter = { userId };
+    if (periodStart) agentRunFilter.createdAt = { $gte: periodStart };
+
+    const [documentsCount, ocrCount, remindersCount, logs, agentRunsCount] = await Promise.all([
       DocumentRepository.count({ userId }),
       // The OCR allowance is monthly: count jobs from the last 30 days only
       OcrJobRepository.count({
@@ -45,23 +60,25 @@ export const subscriptionsService = {
         createdAt: { $gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString() },
       }),
       ReminderRepository.count({ userId }),
-      UsageLogRepository.findMany({ userId }),
+      UsageLogRepository.findMany(aiTokenFilter, { limit: 20_000, sort: { createdAt: -1 } }),
+      AgentRunRepository.count(agentRunFilter),
     ]);
 
-    const aiTokensUsed = logs
-      .filter((l) => l.category === 'ai_tokens')
-      .reduce((sum, l) => sum + (Number(l.units) || 0), 0);
+    const aiTokensUsed = logs.reduce((sum, l) => sum + (Number(l.units) || 0), 0);
 
     return {
       documentsCount,
       ocrJobsCount: ocrCount,
       remindersCount,
       aiTokensUsed,
+      agentRunsCount,
     };
   },
 
   async assertQuota(userId, kind, fileSizeBytes = 0) {
-    const { plan, usage } = await this.getCurrentSubscription(userId);
+    const sub = await SubscriptionRepository.findOne({ userId });
+    const plan = SUBSCRIPTION_PLANS[sub?.planId] || SUBSCRIPTION_PLANS.free;
+    const usage = await this.getUsageSummary(userId, sub?.currentPeriodStart);
     if (kind === 'document') {
       if (fileSizeBytes > plan.limits.maxFileSizeBytes) {
         throw new AppError(
@@ -92,6 +109,23 @@ export const subscriptionsService = {
         403,
         ERROR_CODES.QUOTA_EXCEEDED,
         `Reminder limit (${plan.limits.maxReminders}) reached for ${plan.name} plan`
+      );
+    }
+    // Previously unenforced: plans.js defines maxAiTokensPerMonth but nothing
+    // checked it, so an agent run (or anything else) could call the model
+    // without limit regardless of plan.
+    if (kind === 'ai_tokens' && usage.aiTokensUsed >= plan.limits.maxAiTokensPerMonth) {
+      throw new AppError(
+        403,
+        ERROR_CODES.QUOTA_EXCEEDED,
+        `AI usage limit (${plan.limits.maxAiTokensPerMonth} tokens) reached for ${plan.name} plan this billing period`
+      );
+    }
+    if (kind === 'agent_run' && usage.agentRunsCount >= plan.limits.maxAgentRunsPerMonth) {
+      throw new AppError(
+        403,
+        ERROR_CODES.QUOTA_EXCEEDED,
+        `Agent run limit (${plan.limits.maxAgentRunsPerMonth}) reached for ${plan.name} plan this billing period`
       );
     }
   },

@@ -1,9 +1,12 @@
 import { Worker } from 'bullmq';
+import { env } from '../../config/env.js';
 import { getRedisConnection, isRedisReady } from '../../config/redis.js';
 import { QUEUES } from '../constants/events.js';
 import { remindersService } from '../modules/reminders/services/reminders.service.js';
 import { registerInProcessHandler } from '../queues/producers/job.producer.js';
+import { recoverStaleAgentRuns } from '../services/agent/recovery.js';
 import { logger } from '../utils/logger.js';
+import { processAgentJob } from './agent.worker.js';
 import { processCallAnalysisJob } from './call-analysis.worker.js';
 import { processCalendarSyncJob } from './calendar-sync.worker.js';
 import { processDocumentJob } from './document.worker.js';
@@ -22,6 +25,7 @@ const WORKER_REGISTRY = [
   { queue: QUEUES.REMINDER, concurrency: 6, handler: processReminderJob },
   { queue: QUEUES.NOTIFICATION, concurrency: 8, handler: processNotificationJob },
   { queue: QUEUES.CALENDAR_SYNC, concurrency: 3, handler: processCalendarSyncJob },
+  { queue: QUEUES.AGENT, concurrency: env.AGENT_MAX_CONCURRENT_RUNS, handler: processAgentJob },
 ];
 
 export async function startWorkers() {
@@ -65,6 +69,10 @@ export async function startWorkers() {
   const rebuilt = await remindersService.rebuildScheduledJobsFromDb();
   if (rebuilt > 0) {
     logger.info('Rebuilt scheduled reminder jobs from database', { count: rebuilt });
+  }
+
+  if (env.AGENT_ENABLED) {
+    await recoverStaleAgentRuns();
   }
 }
 

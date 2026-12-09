@@ -11,6 +11,7 @@ import { errorHandler } from './middleware/errorHandler.js';
 import { apiRateLimiter } from './middleware/rateLimit.js';
 import { sanitizeInputs } from './middleware/validate.js';
 import adminRoutes from './modules/admin/admin.routes.js';
+import agentRoutes from './modules/agent/agent.routes.js';
 import authRoutes from './modules/auth/auth.routes.js';
 import callAssistantRoutes from './modules/call-assistant/callAssistant.routes.js';
 import callsRoutes from './modules/calls/calls.routes.js';
@@ -120,6 +121,7 @@ export function createBackendApp() {
   app.use('/api/v1/whatsapp', whatsappRoutes);
   app.use('/api/v1/subscriptions', subscriptionsRoutes);
   app.use('/api/v1/admin', adminRoutes);
+  app.use('/api/v1/agent', agentRoutes);
 
   // Unknown API routes return consistent JSON 404
   app.use('/api', (_req, _res, next) => {

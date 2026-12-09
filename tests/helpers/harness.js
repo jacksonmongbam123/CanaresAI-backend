@@ -43,6 +43,17 @@ function sampleFromSchema(schema, name, prompt) {
 
 async function startFakeGemini() {
   const calls = [];
+  // Scripted plan for agent (tool-calling) requests only: an array of turns, each either
+  // { functionCalls: [{ name, args }] } or { text }. Tests call gemini.scriptTools([...])
+  // before driving a run; each tool-enabled request to this fake server consumes the next
+  // turn (the last turn repeats if the run asks for more turns than were scripted).
+  let toolScript = [];
+  let toolScriptIndex = 0;
+  function scriptTools(turns) {
+    toolScript = turns;
+    toolScriptIndex = 0;
+  }
+
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
@@ -78,7 +89,8 @@ async function startFakeGemini() {
       const parts = (Array.isArray(body.contents) ? body.contents : [body.contents]).flatMap((c) => c?.parts || []);
       const prompt = parts.map((p) => p.text || '').join('\n');
       const inlineTypes = parts.filter((p) => p.inlineData).map((p) => p.inlineData.mimeType);
-      calls.push({ kind: 'generate', inlineTypes });
+      const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
+      calls.push({ kind: hasTools ? 'agent-turn' : 'generate', inlineTypes });
       // The real API rejects Word files sent as inline data
       if (inlineTypes.some((m) => m.includes('wordprocessingml'))) {
         json(400, { error: { code: 400, message: 'Unsupported MIME type', status: 'INVALID_ARGUMENT' } });
@@ -87,6 +99,21 @@ async function startFakeGemini() {
       // Lets a test exercise the path where the model is down mid-call.
       if (/FORCEAIFAIL/.test(prompt)) {
         json(503, { error: { code: 503, message: 'The model is overloaded. Please try again later.', status: 'UNAVAILABLE' } });
+        return;
+      }
+      if (hasTools) {
+        const turn = toolScript.length
+          ? toolScript[Math.min(toolScriptIndex, toolScript.length - 1)]
+          : { text: 'Done.' };
+        toolScriptIndex++;
+        const respParts = turn.functionCalls?.length
+          ? turn.functionCalls.map((fc) => ({ functionCall: { name: fc.name, args: fc.args ?? {} } }))
+          : [{ text: turn.text ?? '' }];
+        const totalTokenCount = Math.max(1, Math.ceil(prompt.length / 4));
+        json(200, {
+          candidates: [{ content: { role: 'model', parts: respParts }, finishReason: 'STOP' }],
+          usageMetadata: { promptTokenCount: totalTokenCount, candidatesTokenCount: 4, totalTokenCount },
+        });
         return;
       }
       const schema = body.generationConfig?.responseSchema;
@@ -98,7 +125,7 @@ async function startFakeGemini() {
     });
   });
   const port = await listen(server);
-  return { server, calls, url: `http://127.0.0.1:${port}` };
+  return { server, calls, url: `http://127.0.0.1:${port}`, scriptTools };
 }
 
 /** Minimal SMTP server that accepts every message and keeps it in memory. */
@@ -191,6 +218,7 @@ export async function startHarness() {
     SMTP_USER: '',
     SMTP_PASS: '',
     SMTP_FROM: 'Assistant <no-reply@example.com>',
+    AGENT_ENABLED: 'true',
   });
 
   const { installSchemaAudit, schemaViolations } = await import('./schema-audit.js');

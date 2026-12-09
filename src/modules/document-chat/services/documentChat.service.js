@@ -39,6 +39,50 @@ function lexicalOverlapScore(query, text) {
   return hits / qTokens.size;
 }
 
+/**
+ * Extracted so the agent's documents.search tool can reuse the exact same
+ * scoring and top-k selection as document chat, instead of a second
+ * implementation drifting out of sync with it (report section 5, item 9).
+ * Behaviour-preserving: askQuestion below now calls this for the same work
+ * it always did.
+ */
+export async function retrieveChunks(userId, documentIds, query, { requestId } = {}) {
+  const [permittedDocs, candidateChunks] = await Promise.all([
+    DocumentRepository.findMany({ userId, _id: { $in: documentIds } }),
+    DocumentChunkRepository.findMany({ userId, documentId: { $in: documentIds } }),
+  ]);
+
+  const docNameMap = new Map(permittedDocs.map((d) => [String(d._id), String(d.name)]));
+  if (candidateChunks.length === 0) return { topChunks: [], docNameMap, hadCandidates: false };
+
+  let queryEmbedding = [];
+  try {
+    const embRes = await aiGateway.createEmbedding([query], {
+      userId,
+      requestId,
+      operation: 'rag.embedQuestion',
+    });
+    queryEmbedding = embRes.output[0] ?? [];
+  } catch {
+    queryEmbedding = [];
+  }
+
+  const scored = candidateChunks.map((chunk) => {
+    const vecScore =
+      queryEmbedding.length > 0 && chunk.embedding?.length
+        ? cosineSimilarity(queryEmbedding, chunk.embedding)
+        : 0;
+    const lexScore = lexicalOverlapScore(query, chunk.text);
+    const combined = queryEmbedding.length > 0 ? vecScore * 0.8 + lexScore * 0.2 : lexScore;
+    return { chunk, score: combined };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  const MIN_THRESHOLD = 0.15;
+  const topChunks = scored.filter((item) => item.score >= MIN_THRESHOLD).slice(0, 5);
+  return { topChunks, docNameMap, hadCandidates: true };
+}
+
 export const documentChatService = {
   async createChat(userId, input) {
     const documentIds = [...new Set(input.documentIds.map(String))];
@@ -100,14 +144,14 @@ export const documentChatService = {
       sources: [],
     });
 
-    const [permittedDocs, candidateChunks] = await Promise.all([
-      DocumentRepository.findMany({ userId, _id: { $in: chat.documentIds } }),
-      DocumentChunkRepository.findMany({ userId, documentId: { $in: chat.documentIds } }),
-    ]);
+    const { topChunks, docNameMap, hadCandidates } = await retrieveChunks(
+      userId,
+      chat.documentIds,
+      question,
+      { requestId }
+    );
 
-    const docNameMap = new Map(permittedDocs.map((d) => [String(d._id), String(d.name)]));
-
-    if (candidateChunks.length === 0) {
+    if (!hadCandidates) {
       const noContextMsg = await DocumentMessageRepository.create({
         chatId,
         userId,
@@ -118,33 +162,6 @@ export const documentChatService = {
       });
       return { userMessage: userMsg, assistantMessage: noContextMsg };
     }
-
-    // Embed question via central AI gateway
-    let queryEmbedding = [];
-    try {
-      const embRes = await aiGateway.createEmbedding([question], {
-        userId,
-        requestId,
-        operation: 'rag.embedQuestion',
-      });
-      queryEmbedding = embRes.output[0] ?? [];
-    } catch {
-      queryEmbedding = [];
-    }
-
-    const scored = candidateChunks.map((chunk) => {
-      const vecScore =
-        queryEmbedding.length > 0 && chunk.embedding?.length
-          ? cosineSimilarity(queryEmbedding, chunk.embedding)
-          : 0;
-      const lexScore = lexicalOverlapScore(question, chunk.text);
-      const combined = queryEmbedding.length > 0 ? vecScore * 0.8 + lexScore * 0.2 : lexScore;
-      return { chunk, score: combined };
-    });
-
-    scored.sort((a, b) => b.score - a.score);
-    const MIN_THRESHOLD = 0.15;
-    const topChunks = scored.filter((item) => item.score >= MIN_THRESHOLD).slice(0, 5);
 
     if (topChunks.length === 0) {
       const insufficientMsg = await DocumentMessageRepository.create({

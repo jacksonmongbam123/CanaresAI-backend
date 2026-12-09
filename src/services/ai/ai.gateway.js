@@ -1,4 +1,5 @@
 import { UsageLogRepository } from '../../modules/subscriptions/subscriptions.repository.js';
+import { subscriptionsService } from '../../modules/subscriptions/services/subscriptions.service.js';
 import { geminiAdapter } from './gemini.adapter.js';
 
 function redactPii(text) {
@@ -63,6 +64,20 @@ export const aiGateway = {
       thinkingLevel: 'LOW',
     });
     await recordUsage(res, options.operation || 'classifyIntent', options);
+    return res;
+  },
+
+  /**
+   * The only call site the agent engine uses. Quota is enforced here, not
+   * just logged after the fact: an agent run can make many model calls in a
+   * loop, so each turn must be checked before it is made.
+   */
+  async generateWithTools(input, options = {}) {
+    if (options.userId) {
+      await subscriptionsService.assertQuota(options.userId, 'ai_tokens');
+    }
+    const res = await geminiAdapter.generateWithTools(input, options);
+    await recordUsage(res, options.operation || 'agent.turn', options);
     return res;
   },
 };
