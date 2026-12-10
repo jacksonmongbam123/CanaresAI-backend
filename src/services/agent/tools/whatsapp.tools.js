@@ -1,0 +1,67 @@
+import { z } from 'zod';
+import { registerTool } from '../registry.js';
+import { whatsappService } from '../../../modules/whatsapp/services/whatsapp.service.js';
+
+/**
+ * Gives the agent its own guarded way to send a WhatsApp message — previously
+ * deliberately withheld (see tools/index.js's prior comment). Kept narrow on
+ * purpose:
+ *
+ *   - risk: 'sensitive' on send_message means policy.js's deterministic gate
+ *     ALWAYS pauses for the user's own Approve/Reject before anything goes
+ *     out, regardless of autonomy setting — see src/services/agent/policy.js.
+ *     Nothing the model says in its own text can skip this.
+ *   - One recipient per call, free text only. There is no "send to many" or
+ *     "broadcast" tool — a request like "message everyone" has to become N
+ *     separate send_message calls, each pausing for its own approval, and
+ *     AGENT_MAX_CALLS_PER_SPECIALIST (default 6) hard-stops a run well before
+ *     that could become a real mass-send even if every single one were approved.
+ *   - Reuses whatsappService.sendMessage exactly as the in-app WhatsApp tab
+ *     does, so Meta's 24-hour customer-window rule is enforced the same way:
+ *     outside the window this throws rather than silently sending nothing or
+ *     falling back to a template on the model's say-so.
+ */
+export function registerWhatsappTools() {
+  registerTool({
+    name: 'whatsapp.list_conversations',
+    specialist: 'communication',
+    description:
+      "List the business's WhatsApp conversations (contact name if known, phone number, whether the 24-hour reply window is currently open, and the last message preview). Use this to look up a contact's phone number before sending, and to check whether free-text is allowed right now.",
+    risk: 'read',
+    idempotent: true,
+    args: z.object({}),
+    async handler() {
+      const conversations = await whatsappService.listConversations();
+      return conversations.map((c) => ({
+        phone: c.customerPhone,
+        name: c.customerName || null,
+        withinWindow: c.withinWindow,
+        lastMessagePreview: c.lastMessagePreview || null,
+        lastInboundAt: c.lastInboundAt || null,
+      }));
+    },
+    summarize(result) {
+      return `Found ${result.length} WhatsApp conversation(s).`;
+    },
+  });
+
+  registerTool({
+    name: 'whatsapp.send_message',
+    specialist: 'communication',
+    description:
+      "Send ONE free-text WhatsApp message to ONE phone number. Only works inside Meta's 24-hour customer window — the contact must have messaged this WhatsApp number within the last 24 hours, otherwise this fails with a clear error (it will not silently fall back to a template). Always pauses for the user's explicit approval before sending, no matter what. Never call this in a loop to message a whole contact list or 'everyone' in one go — if asked to message several people, send one at a time so the user can approve (or decline) each one individually.",
+    risk: 'sensitive',
+    idempotent: false,
+    args: z.object({
+      to: z.string().min(6).max(20).describe("Recipient's phone number, digits only, with country code (e.g. 919448066046)"),
+      body: z.string().min(1).max(4096),
+    }),
+    async handler(ctx, args) {
+      const sent = await whatsappService.sendMessage(ctx.userId, { to: args.to, body: args.body });
+      return { to: args.to, body: args.body, status: sent?.status ?? 'sent' };
+    },
+    summarize(result) {
+      return `Sent WhatsApp message to ${result.to}.`;
+    },
+  });
+}

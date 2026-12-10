@@ -323,3 +323,110 @@ describe('whatsapp agent bridge: approvals', () => {
     assert.equal(approvals.data.approvals[0].status, 'approved');
   });
 });
+
+describe('agent tool: whatsapp.send_message / whatsapp.list_conversations', () => {
+  it('lists a known contact, pauses send for approval, then actually sends once approved', async () => {
+    const contactPhone = '15551110021';
+    // Lands this number in the shared inbox with an open 24-hour window,
+    // the same way the "leaves an unlinked number on the ordinary
+    // shared-inbox path" test above does — no WhatsApp *link* (agent-over-
+    // WhatsApp routing) is needed for this, only a WhatsappConversation to
+    // send a reply into.
+    await inboundWebhook(textMessage({ from: contactPhone, body: 'Hi, is the quotation ready?' }));
+
+    const user = await h.newUser();
+    // The webhook controller acks Meta immediately and files the message in
+    // the background (whatsapp.controller.js fires handleWebhook without
+    // awaiting it), so the conversation may not exist the instant the HTTP
+    // response comes back — wait for it rather than racing it.
+    await waitFor(async () => {
+      const res = await h.api('GET', '/whatsapp/conversations', { token: user.token });
+      return res.data.conversations.some((c) => c.customerPhone === contactPhone) ? res.data : null;
+    }, 4000);
+    sentMessages.length = 0;
+
+    h.gemini.scriptTools([{ functionCalls: [{ name: 'whatsapp.list_conversations', args: {} }] }, { text: 'Found it.' }]);
+    const listRun = await h.api('POST', '/agent/runs', {
+      token: user.token,
+      body: { message: 'Do I have a WhatsApp conversation with that number?' },
+    });
+    await finishedRun(user.token, listRun.data.runId);
+    const listSteps = (await h.api('GET', `/agent/runs/${listRun.data.runId}/steps`, { token: user.token })).data.steps;
+    const listStep = listSteps.find((s) => s.toolName === 'whatsapp.list_conversations');
+    assert.equal(listStep.status, 'succeeded');
+    assert.ok(listStep.resultPayload.some((c) => c.phone === contactPhone && c.withinWindow === true));
+
+    h.gemini.scriptTools([
+      {
+        functionCalls: [
+          { name: 'whatsapp.send_message', args: { to: contactPhone, body: 'Yes, sending it over now.' } },
+        ],
+      },
+      { text: 'Sent.' },
+    ]);
+    const sendRun = await h.api('POST', '/agent/runs', {
+      token: user.token,
+      body: { message: `Tell ${contactPhone} on WhatsApp that the quotation is on its way.` },
+    });
+    const { runId } = sendRun.data;
+
+    const paused = await finishedRun(user.token, runId);
+    assert.equal(paused.status, 'awaiting_approval', 'whatsapp.send_message must always pause for approval');
+
+    const approvals = await h.api('GET', '/agent/approvals?status=pending', { token: user.token });
+    const approval = approvals.data.approvals[0];
+    assert.equal(approval.toolName, 'whatsapp.send_message');
+    assert.equal(approval.risk, 'sensitive');
+
+    assert.equal(sentMessages.length, 0, 'nothing should go out before the user approves');
+
+    await h.api('POST', `/agent/approvals/${approval.id ?? approval._id}/decision`, {
+      token: user.token,
+      body: { decision: 'approve' },
+    });
+
+    await waitFor(async () => {
+      const res = await h.api('GET', `/agent/runs/${runId}`, { token: user.token });
+      return res.data.status === 'completed' ? res.data : null;
+    }, 6000);
+
+    const sent = await waitFor(() => sentMessages.find((m) => m.to === contactPhone) ?? null);
+    assert.match(sent.text, /sending it over now/);
+  });
+
+  it('refuses to send outside the 24-hour customer window instead of silently falling back to a template', async () => {
+    const contactPhone = '15551110009';
+    // No inbound message ever recorded for this number, so there is no open window.
+    const user = await h.newUser();
+
+    h.gemini.scriptTools([
+      { functionCalls: [{ name: 'whatsapp.send_message', args: { to: contactPhone, body: 'Hello there' } }] },
+      { text: 'Could not send it.' },
+    ]);
+    const run = await h.api('POST', '/agent/runs', {
+      token: user.token,
+      body: { message: `Message ${contactPhone} on WhatsApp saying Hello there.` },
+    });
+
+    const paused = await finishedRun(user.token, run.data.runId);
+    assert.equal(paused.status, 'awaiting_approval');
+    const approvals = await h.api('GET', '/agent/approvals?status=pending', { token: user.token });
+    const approval = approvals.data.approvals[0];
+
+    await h.api('POST', `/agent/approvals/${approval.id ?? approval._id}/decision`, {
+      token: user.token,
+      body: { decision: 'approve' },
+    });
+
+    const finished = await waitFor(async () => {
+      const res = await h.api('GET', `/agent/runs/${run.data.runId}`, { token: user.token });
+      return ['completed', 'failed'].includes(res.data?.status) ? res.data : null;
+    }, 6000);
+
+    const steps = (await h.api('GET', `/agent/runs/${run.data.runId}/steps`, { token: user.token })).data.steps;
+    const sendStep = steps.find((s) => s.toolName === 'whatsapp.send_message');
+    assert.equal(sendStep.status, 'failed', 'outside the window, the tool call itself must fail, not silently no-op');
+    assert.match(sendStep.error ?? '', /24-hour window/);
+    assert.ok(!sentMessages.some((m) => m.to === contactPhone), 'nothing should have been sent');
+  });
+});

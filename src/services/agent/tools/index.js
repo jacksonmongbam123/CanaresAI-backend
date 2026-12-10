@@ -5,6 +5,7 @@ import { registerRemindersTools } from './reminders.tools.js';
 import { registerNotifyTools } from './notify.tools.js';
 import { registerOcrTools } from './ocr.tools.js';
 import { registerCallsTools } from './calls.tools.js';
+import { registerWhatsappTools } from './whatsapp.tools.js';
 import { registerDelegateTools } from './delegate.tools.js';
 
 let registered = false;
@@ -16,11 +17,15 @@ let registered = false;
  * calls.tools.js and ocr.tools.js only expose *read* access to call/OCR records
  * the user already has (summaries, transcripts, caller intent, extracted text)
  * plus re-running extraction on an already-uploaded image — never placing a
- * call, sending a WhatsApp message, or uploading a new image. WhatsApp
- * messaging, outbound call placement, and subscription-changing tools are
- * deliberately never registered here (report section 4.4 / section 9.5) — the
- * shared inbox and unreviewed auto-reply need their own hardening first, and
- * payments/plan changes are never exposed to the model.
+ * call or uploading a new image. Outbound call placement and
+ * subscription-changing tools are still deliberately never registered here
+ * (report section 4.4 / section 9.5) — payments/plan changes are never
+ * exposed to the model, and placing a real phone call has its own cost and
+ * hardening needs that haven't been done yet.
+ *
+ * WhatsApp sending (whatsapp.tools.js) *is* registered, but only behind
+ * risk: 'sensitive', which policy.js makes an unconditional approval gate —
+ * see that file's own header comment for why this is safe to expose.
  */
 export function registerAllTools() {
   if (registered) return;
@@ -31,6 +36,7 @@ export function registerAllTools() {
   registerNotifyTools();
   registerOcrTools();
   registerCallsTools();
+  registerWhatsappTools();
   // Task 5 (multi-agent coordination): one delegate.* tool per specialist, registered
   // last so every specialist's own tools (above) already exist for registry.js to group.
   registerDelegateTools();
