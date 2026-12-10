@@ -1,7 +1,15 @@
 import { sendSuccess } from '../../../utils/response.js';
 import { whatsappAdapter } from '../../../services/whatsapp/whatsapp.adapter.js';
 import { whatsappService } from '../services/whatsapp.service.js';
+import { whatsappLinkService } from '../services/whatsapp-link.service.js';
 import { logger } from '../../../utils/logger.js';
+
+/** Never return codeHash/pendingPhone-internals to the client. */
+function sanitizeLink(link) {
+  if (!link) return null;
+  const { codeHash: _codeHash, ...safe } = link;
+  return safe;
+}
 
 /**
  * Express 4 does not catch rejected promises from a handler, so every async
@@ -37,6 +45,44 @@ export const whatsappController = {
     try {
       const message = await whatsappService.sendMessage(req.user.id, req.body);
       sendSuccess(res, { message }, 201);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /** Task 7: the caller's own agent-channel link status, if any. */
+  async getLink(req, res, next) {
+    try {
+      const link = await whatsappLinkService.getForUser(req.user.id);
+      sendSuccess(res, { link: sanitizeLink(link) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async requestLink(req, res, next) {
+    try {
+      const result = await whatsappLinkService.requestLink(req.user.id, req.body.phone);
+      sendSuccess(res, result, 202);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async unlink(req, res, next) {
+    try {
+      const link = await whatsappLinkService.unlink(req.user.id);
+      sendSuccess(res, { link: sanitizeLink(link) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /** Task 7: in-app toggle for which agent events get pushed to WhatsApp. */
+  async updateLinkNotifications(req, res, next) {
+    try {
+      const link = await whatsappLinkService.updateNotificationPrefs(req.user.id, req.body);
+      sendSuccess(res, { link: sanitizeLink(link) });
     } catch (err) {
       next(err);
     }

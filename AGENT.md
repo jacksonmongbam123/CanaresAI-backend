@@ -310,8 +310,61 @@ as it happens rather than only on poll.
 
 Long-term agent memory (`AgentMemory` model exists, no service/routes yet) is out of scope for
 this pass — none of the 10 requirements mention it, and the source report itself phases it
-separately. WhatsApp/telephony tools and agent-memory endpoints are the two biggest scope cuts
-if asked to extend this later.
+separately. Telephony tools and agent-memory endpoints are still open scope cuts; WhatsApp is
+now covered — see below (Task 7) — as a **channel** into this same engine, not a new tool.
+
+## WhatsApp as an agent channel (Task 7)
+
+WhatsApp is not a tool the orchestrator calls — it's another way `agentService.createRun` gets
+invoked and another place a run's outcome gets delivered. The orchestrator itself is unaware
+WhatsApp exists; the only engine-side change is an optional `channel` field on `AgentRun`
+(`'app'` default, `'whatsapp'` when the message came in that way).
+
+Routing lives in `src/services/agent/whatsapp-bridge.service.js` and is wired in at two points:
+`src/modules/whatsapp/services/whatsapp.service.js`'s inbound webhook handler (routes a message
+from a linked+verified number here instead of the shared customer-support inbox) and
+`src/workers/agent.worker.js` (delivers the outcome back over WhatsApp once a run reaches a
+terminal or paused state).
+
+**Identity** — `WhatsappLink` (`src/modules/whatsapp/models/whatsapp-link.model.js`) maps one
+Canares user to one WhatsApp number. A number is only ever considered verified
+(`WhatsappLink.phone` set) after it replies, over WhatsApp, with a code Meta delivered to it —
+never from an unverified number claim alone.
+
+**API** (`/api/v1/whatsapp`, authenticated, scoped to the caller — separate from the pre-existing
+shared-inbox endpoints on the same router):
+
+- `GET /link` — the caller's own link status (`null` if never linked), with `codeHash` stripped.
+- `POST /link` — `{phone}`. Starts or restarts verification: sends a 6-digit code to `phone`
+  over WhatsApp. `409` if `phone` is already verified to a different account. The existing
+  verified number (if any) stays active until the new code is confirmed.
+- `DELETE /link` — unlinks the caller's verified number. `404` if there is none.
+- `PATCH /link/notifications` — `{notifyOnRunCompleted?, notifyOnApprovalRequired?}`. In-app
+  equivalent of the STOP/START keyword path below; `404` if the caller has no link.
+
+Confirmation itself is **not** an authenticated route — it only ever happens from the inbound
+webhook (`POST /api/v1/webhooks/whatsapp`, pre-existing) when the claimed number itself replies
+with the correct code, which is the whole point of the verification.
+
+**Compliance** (Task 7 §7): opt-out/opt-in (`STOP`/`START` and common variants) is honored for
+both audiences — a linked number gets `notifyOnRunCompleted`/`notifyOnApprovalRequired` turned
+off without being unlinked; a shared-inbox customer gets `autoReplyEnabled` turned off on their
+conversation. The 24-hour customer-service window is enforced for agent-originated replies the
+same way it already was for the shared inbox's `sendMessage`: outside the window, a free-form
+reply or interactive-button prompt is never sent; if `WHATSAPP_AGENT_TEMPLATE_NAME` is
+configured, an approved template is sent instead, and if it isn't, delivery is skipped and
+logged (the run is still visible in-app either way — nothing is silently lost, just not pushed
+to WhatsApp). This is a real limitation to flag honestly: no agent-notification template has
+actually been registered with Meta as part of this engagement, so outside the window an agent
+reply currently goes undelivered on WhatsApp until one is approved and configured.
+
+A short "On it — I'll message you here once I'm done" ack is sent the instant a *new* run starts
+over WhatsApp (not on every message in an ongoing thread, and not at all if notifications are
+off for that number) — Task 7 §4's "task progress updates".
+
+Rate limiting for `/whatsapp/link` was reviewed rather than built new: it's already covered by
+the blanket `apiRateLimiter` on all of `/api/v1`, plus the 5-attempt code-guess cap and
+15-minute code TTL from Phase 1.
 
 ## Security invariants
 

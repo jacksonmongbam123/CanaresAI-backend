@@ -1,0 +1,47 @@
+import mongoose, { Schema } from 'mongoose';
+
+/**
+ * A verified link between one Canares user account and one WhatsApp number.
+ *
+ * Deliberately separate from WhatsappConversation/WhatsappMessage (the shared
+ * customer-support inbox, above): a link is how a specific authenticated user
+ * gets their OWN Agent Orchestrator reachable over WhatsApp. It is never
+ * created from a phone number alone — see whatsapp-link.service.js — because
+ * a phone number by itself proves nothing about who controls it.
+ *
+ * One user has at most one link; one phone number is linked to at most one
+ * user. `agentThreadId` is set once, on first verified message, and reused
+ * for every later message from this number, which is what gives WhatsApp
+ * conversation continuity with the same agent thread used in-app.
+ */
+const whatsappLinkSchema = new Schema(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true, index: true },
+    // E.164 without '+', exactly as Meta sends it. Only set once verified —
+    // a pending link is keyed by userId alone until the code is confirmed,
+    // so two users can race to claim the same number without a conflict
+    // until one of them actually proves control of it.
+    phone: { type: String, default: null, unique: true, sparse: true, index: true },
+    // The number the user claims, held here only until verified.
+    pendingPhone: { type: String, default: null },
+    status: { type: String, enum: ['pending', 'verified', 'revoked'], required: true, default: 'pending' },
+    codeHash: { type: String, default: null },
+    codeExpiresAt: { type: Date, default: null },
+    codeAttempts: { type: Number, default: 0 },
+    agentThreadId: { type: Schema.Types.ObjectId, ref: 'AgentThread', default: null },
+    linkedAt: { type: Date, default: null },
+    revokedAt: { type: Date, default: null },
+    notifyOnRunCompleted: { type: Boolean, default: true },
+    notifyOnApprovalRequired: { type: Boolean, default: true },
+    // Last time a message actually arrived from this number (link-code
+    // confirmations included). This is what the 24-hour customer-service
+    // window for agent-originated replies is computed against — the shared
+    // WhatsappConversation table never gets an entry for a linked number
+    // (see whatsapp.service.js), so the window can't be read from there.
+    lastInboundAt: { type: Date, default: null },
+  },
+  { timestamps: true }
+);
+
+export const WhatsappLinkModel =
+  mongoose.models.WhatsappLink || mongoose.model('WhatsappLink', whatsappLinkSchema);

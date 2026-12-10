@@ -15,3 +15,15 @@ export const sendMessageSchema = z
 export const conversationParamsSchema = z.object({
   phone: z.string().trim().min(8).max(20),
 });
+
+/** Task 7: linking a WhatsApp number to the authenticated Canares user as an agent channel. */
+export const requestLinkSchema = z.object({
+  phone: z.string().trim().min(8).max(20),
+});
+
+/** Task 7: per-link agent notification toggles (independent of the STOP/START
+ *  keyword path, which exists so the toggle also works from WhatsApp itself). */
+export const linkNotificationsSchema = z.object({
+  notifyOnRunCompleted: z.boolean().optional(),
+  notifyOnApprovalRequired: z.boolean().optional(),
+});

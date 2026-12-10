@@ -54,7 +54,7 @@ export const agentService = {
     return listTools();
   },
 
-  async createRun(userId, { message, threadId, mode, clientKey, autonomy }, requestId) {
+  async createRun(userId, { message, threadId, mode, clientKey, autonomy, channel }, requestId) {
     assertAgentEnabled();
     registerAllTools();
 
@@ -97,6 +97,11 @@ export const agentService = {
       autonomy: autonomy || 'ask_sensitive',
       requestId: requestId ?? null,
       clientKey: clientKey ?? undefined,
+      // Task 7: which surface this run came from — see whatsapp-bridge.service.js.
+      // Everything else about the run (planning, tools, approvals) is identical
+      // regardless of channel; this field only tells the worker where, if
+      // anywhere outside the app, to deliver the outcome.
+      channel: channel || 'app',
     });
 
     await enqueueJob(QUEUES.AGENT, 'process-agent-run', { runId: String(run._id) }, { jobId: `agent-run-${run._id}`, attempts: 1 });

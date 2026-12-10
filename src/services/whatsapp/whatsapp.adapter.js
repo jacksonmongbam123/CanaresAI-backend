@@ -12,8 +12,6 @@ import { logger } from '../../utils/logger.js';
  * not a business phone number.
  */
 
-const GRAPH = 'https://graph.facebook.com';
-
 /** Meta rejects free-form text more than 24 hours after the customer wrote. */
 export const CUSTOMER_WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -55,7 +53,7 @@ export function describeGraphError(err) {
 }
 
 function graphUrl(path) {
-  return `${GRAPH}/${env.WHATSAPP_GRAPH_VERSION}/${path}`;
+  return `${env.WHATSAPP_GRAPH_BASE_URL}/${env.WHATSAPP_GRAPH_VERSION}/${path}`;
 }
 
 function assertConfigured() {
@@ -182,6 +180,54 @@ export const whatsappAdapter = {
       body: { messaging_product: 'whatsapp', status: 'read', message_id: messageId },
     });
   },
+
+  /**
+   * Interactive reply buttons — the only way this adapter asks a yes/no
+   * question on WhatsApp (Task 7: approval/rejection workflows). Meta allows
+   * at most 3 buttons and a 20-character title each; `buttons` is
+   * `[{id, title}]`, where `id` is opaque to Meta and chosen by the caller
+   * (the bridge encodes an approval id into it) — never trust it as anything
+   * more than "the user tapped the button with this id" when it comes back.
+   */
+  async sendInteractiveButtons(to, bodyText, buttons) {
+    return callGraph(`${env.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
+      body: {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to,
+        type: 'interactive',
+        interactive: {
+          type: 'button',
+          body: { text: bodyText },
+          action: {
+            buttons: buttons.slice(0, 3).map((b) => ({
+              type: 'reply',
+              reply: { id: b.id, title: String(b.title).slice(0, 20) },
+            })),
+          },
+        },
+      },
+    });
+  },
+
+  /**
+   * Downloads a voice note, image, or document the user sent. Two Graph API
+   * calls: the media id resolves to a short-lived URL, which still requires
+   * the same bearer token to fetch (Meta does not serve media anonymously).
+   */
+  async downloadMedia(mediaId) {
+    assertConfigured();
+    const meta = await callGraph(mediaId, { method: 'GET' });
+    const res = await fetch(meta.url, {
+      headers: { Authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}` },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) {
+      throw new AppError(502, ERROR_CODES.MESSAGING_PROVIDER_ERROR, `WhatsApp: media download failed (HTTP ${res.status})`);
+    }
+    const buffer = Buffer.from(await res.arrayBuffer());
+    return { buffer, mimeType: meta.mime_type || res.headers.get('content-type') || 'application/octet-stream' };
+  },
 };
 
 /**
@@ -198,6 +244,8 @@ export function parseWebhookPayload(payload) {
       const contactName = value?.contacts?.[0]?.profile?.name ?? null;
 
       for (const m of value.messages ?? []) {
+        // The media object lives under a key named after the message type.
+        const media = m.image ?? m.audio ?? m.voice ?? m.document ?? null;
         messages.push({
           waMessageId: m.id,
           from: m.from,
@@ -209,7 +257,17 @@ export function parseWebhookPayload(payload) {
             m.button?.text ??
             m.interactive?.list_reply?.title ??
             m.interactive?.button_reply?.title ??
+            m.document?.caption ??
+            m.image?.caption ??
             null,
+          // Task 7: the opaque id chosen when the button/list reply was sent —
+          // e.g. "approve:<approvalId>" — never present for ordinary text.
+          interactiveReplyId: m.interactive?.button_reply?.id ?? m.interactive?.list_reply?.id ?? null,
+          // Task 7: a voice note, image, or document the user sent, to be
+          // downloaded via whatsappAdapter.downloadMedia(mediaId).
+          mediaId: media?.id ?? null,
+          mediaMimeType: media?.mime_type ?? null,
+          mediaFilename: m.document?.filename ?? null,
           timestamp: m.timestamp ? new Date(Number(m.timestamp) * 1000).toISOString() : null,
         });
       }

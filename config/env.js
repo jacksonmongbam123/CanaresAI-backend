@@ -43,9 +43,21 @@ const envSchema = z.object({
   // App Secret, used to verify the X-Hub-Signature-256 on every webhook.
   WHATSAPP_APP_SECRET: optionalString,
   WHATSAPP_GRAPH_VERSION: optionalString,
+  // Lets tests point the adapter at a local stand-in instead of Meta's real API,
+  // the same way RAZORPAY_API_BASE_URL does for Razorpay. Defaults to the real one.
+  WHATSAPP_GRAPH_BASE_URL: z.string().trim().default('https://graph.facebook.com'),
   WHATSAPP_AUTO_REPLY: optionalString,
   // Which account owns the shared WhatsApp inbox; see whatsapp.service.js.
   WHATSAPP_OWNER_EMAIL: optionalString,
+  // Outside the 24-hour customer-service window, Meta requires an approved
+  // message template rather than a free-form message. Set this to the name
+  // of a template approved for agent task notifications (plain text, no
+  // variables) to let the agent bridge keep delivering outside the window;
+  // left unset, the bridge logs and skips the WhatsApp delivery rather than
+  // risk sending free-form text Meta would reject (see deliverRunOutcome in
+  // whatsapp-bridge.service.js) — the run itself is still visible in-app.
+  WHATSAPP_AGENT_TEMPLATE_NAME: optionalString,
+  WHATSAPP_AGENT_TEMPLATE_LANG: z.string().trim().default('en_US'),
   TWILIO_ACCOUNT_SID: optionalString,
   TWILIO_AUTH_TOKEN: optionalString,
   TWILIO_WEBHOOK_SECRET: optionalString,

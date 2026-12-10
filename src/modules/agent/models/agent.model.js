@@ -56,6 +56,10 @@ const agentRunSchema = new Schema(
     // 'sensitive'-tier steps ALWAYS require approval regardless of this setting — see
     // policy.js. ask_sensitive is the report's recommended default (decision #3).
     autonomy: { type: String, enum: ['ask_sensitive', 'ask_all'], default: 'ask_sensitive' },
+    // Task 7: which surface created this run. 'app' runs are unaffected by anything
+    // below; 'whatsapp' runs additionally get their outcome delivered back over
+    // WhatsApp by the worker — see whatsapp-bridge.service.js.
+    channel: { type: String, enum: ['app', 'whatsapp'], default: 'app' },
     // The planner's proposed step list. Mixed because step shape is small and internal
     // to the engine, not queried field-by-field; agentSteps is the queryable record.
     plan: { type: Schema.Types.Mixed, default: null },

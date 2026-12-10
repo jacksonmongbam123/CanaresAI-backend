@@ -6,7 +6,9 @@ import {
   whatsappAdapter,
 } from '../../../services/whatsapp/whatsapp.adapter.js';
 import { env } from '../../../../config/env.js';
+import { whatsappAgentBridge } from '../../../services/agent/whatsapp-bridge.service.js';
 import { logger } from '../../../utils/logger.js';
+import { whatsappLinkService } from './whatsapp-link.service.js';
 import {
   WhatsappConversationRepository,
   WhatsappMessageRepository,
@@ -15,6 +17,13 @@ import {
 const PREVIEW_LENGTH = 160;
 /** How much history the assistant is given when drafting a reply. */
 const CONTEXT_MESSAGES = 10;
+
+// Meta requires opt-out keywords to be honored on every WhatsApp number,
+// agent-linked or ordinary shared-inbox alike. Matches Meta's own documented
+// keyword set (plus common variants); case-insensitive, whole message only,
+// so it never fires on a keyword appearing inside a longer sentence.
+const OPT_OUT_RE = /^(stop|unsubscribe|opt[\s-]?out|cancel|quit)$/i;
+const OPT_IN_RE = /^(start|unstop|subscribe|opt[\s-]?in|resume)$/i;
 
 function preview(text) {
   const clean = (text ?? '').replace(/\s+/g, ' ').trim();
@@ -238,6 +247,65 @@ export const whatsappService = {
     for (const incoming of messages) {
       try {
         const phone = normalisePhone(incoming.from);
+
+        // Dedup by Meta's own message id first, before any other processing —
+        // a retried webhook must be a true no-op, including for link confirmation
+        // below, which should never run twice for the same inbound message.
+        const existing = incoming.waMessageId
+          ? await WhatsappMessageRepository.findOne({ waMessageId: incoming.waMessageId })
+          : null;
+        if (existing) continue;
+
+        // Task 7: a bare 6-digit reply might be completing a pending agent-channel
+        // link rather than ordinary customer traffic. Checked before the message
+        // is ever filed into the shared inbox, so a successful link confirmation
+        // never shows up there as a stray numeric message.
+        if (incoming.type === 'text' && /^\d{6}$/.test(String(incoming.body ?? '').trim())) {
+          const linked = await whatsappLinkService.confirmLinkByCode(phone, incoming.body);
+          if (linked) {
+            logger.info('WhatsApp link confirmed via inbound code', { requestId, userId: String(linked.userId) });
+            await whatsappAdapter.sendText(
+              phone,
+              'This WhatsApp number is now connected to your Canares AI account. You can message me here to use the assistant.'
+            );
+            continue;
+          }
+        }
+
+        // Task 7: a message from a number linked AND verified to a Canares account
+        // goes to that user's own Agent Orchestrator, never the shared customer
+        // inbox below — these are two entirely separate audiences on the same
+        // business number. Not stored as a WhatsappMessage either: the agent
+        // conversation's own record of truth is the AgentThread/AgentMessage
+        // created by agentService.createRun, so there is nothing to duplicate.
+        const link = await whatsappLinkService.getVerifiedByPhone(phone);
+        if (link) {
+          await whatsappLinkService.touchInbound(link._id, incoming.timestamp ?? new Date().toISOString());
+
+          // Meta opt-out/opt-in compliance, checked before anything reaches the
+          // agent: these must work even if a run is mid-flight for this user.
+          const bodyWord = String(incoming.body ?? '').trim();
+          if (incoming.type === 'text' && OPT_OUT_RE.test(bodyWord)) {
+            await whatsappLinkService.setNotificationsEnabled(link._id, false);
+            await whatsappAdapter.sendText(
+              phone,
+              "You won't get Canares AI task updates on WhatsApp anymore. Reply START to turn them back on."
+            );
+            continue;
+          }
+          if (incoming.type === 'text' && OPT_IN_RE.test(bodyWord)) {
+            await whatsappLinkService.setNotificationsEnabled(link._id, true);
+            await whatsappAdapter.sendText(phone, 'Canares AI task updates are back on for this number.');
+            continue;
+          }
+
+          const handledApproval = await whatsappAgentBridge.handleApprovalReply(link, incoming, requestId);
+          if (!handledApproval && whatsappAgentBridge.canHandle(incoming)) {
+            await whatsappAgentBridge.handleInboundMessage(link, incoming, requestId);
+          }
+          continue;
+        }
+
         const conversation = await getOrCreateConversation(phone, {
           customerName: incoming.contactName,
         });
@@ -246,12 +314,6 @@ export const whatsappService = {
           from: phone,
           conversationId: String(conversation._id),
         });
-
-        // The unique index on waMessageId makes a redelivery a no-op.
-        const existing = incoming.waMessageId
-          ? await WhatsappMessageRepository.findOne({ waMessageId: incoming.waMessageId })
-          : null;
-        if (existing) continue;
 
         await WhatsappMessageRepository.create({
           conversationId: conversation._id,
@@ -272,6 +334,22 @@ export const whatsappService = {
             unreadCount: (conversation.unreadCount ?? 0) + 1,
           }
         );
+
+        // Meta opt-out/opt-in compliance for ordinary shared-inbox customers:
+        // stored above like any other inbound message (so it stays visible in
+        // the thread), but answered with a plain confirmation instead of the
+        // AI-drafted reply, and it flips future auto-replies to this number.
+        const bodyWord = String(incoming.body ?? '').trim();
+        if (incoming.type === 'text' && OPT_OUT_RE.test(bodyWord)) {
+          await WhatsappConversationRepository.updateOne({ _id: conversation._id }, { autoReplyEnabled: false });
+          await whatsappAdapter.sendText(phone, "You won't receive automatic replies here anymore. Reply START to resume.");
+          continue;
+        }
+        if (incoming.type === 'text' && OPT_IN_RE.test(bodyWord)) {
+          await WhatsappConversationRepository.updateOne({ _id: conversation._id }, { autoReplyEnabled: true });
+          await whatsappAdapter.sendText(phone, 'Automatic replies are back on.');
+          continue;
+        }
 
         const replyable = env.WHATSAPP_AUTO_REPLY && conversation.autoReplyEnabled && incoming.body;
         if (!replyable) continue;

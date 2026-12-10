@@ -14,6 +14,7 @@ import { processEmbeddingJob } from './embedding.worker.js';
 import { processNotificationJob } from './notification.worker.js';
 import { processOcrJob } from './ocr.worker.js';
 import { processReminderJob } from './reminder.worker.js';
+import { processWhatsappOutboundJob } from './whatsapp-outbound.worker.js';
 
 const activeWorkers = [];
 
@@ -26,6 +27,7 @@ const WORKER_REGISTRY = [
   { queue: QUEUES.NOTIFICATION, concurrency: 8, handler: processNotificationJob },
   { queue: QUEUES.CALENDAR_SYNC, concurrency: 3, handler: processCalendarSyncJob },
   { queue: QUEUES.AGENT, concurrency: env.AGENT_MAX_CONCURRENT_RUNS, handler: processAgentJob },
+  { queue: QUEUES.WHATSAPP_OUTBOUND, concurrency: 4, handler: processWhatsappOutboundJob },
 ];
 
 export async function startWorkers() {
