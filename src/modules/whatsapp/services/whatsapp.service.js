@@ -7,7 +7,9 @@ import {
 } from '../../../services/whatsapp/whatsapp.adapter.js';
 import { env } from '../../../../config/env.js';
 import { whatsappAgentBridge } from '../../../services/agent/whatsapp-bridge.service.js';
+import { notificationService } from '../../../services/email/notification.service.js';
 import { logger } from '../../../utils/logger.js';
+import { UserRepository } from '../../auth/auth.repository.js';
 import { whatsappLinkService } from './whatsapp-link.service.js';
 import {
   WhatsappConversationRepository,
@@ -103,6 +105,42 @@ async function draftReply(conversation, history, requestId) {
   // The gateway returns `output`, matching documentChat and the workers.
   const text = String(res?.output ?? '').trim();
   return text.length > 0 ? text : null;
+}
+
+/**
+ * The shared customer inbox has no real "owner" per conversation in practice
+ * (see WhatsappConversation.ownerUserId's doc comment — nothing ever sets it
+ * on inbound traffic), so every active staff account gets notified of a new
+ * message, the same way any of them can already open the WhatsApp tab and
+ * see it. A failure here must never fail the webhook itself — Meta only
+ * cares that the delivery was acknowledged.
+ */
+async function notifyNewInboundMessage(conversation, phone, incoming) {
+  try {
+    const staff = await UserRepository.findMany({ status: 'active' });
+    const title = conversation.customerName
+      ? `WhatsApp: ${conversation.customerName}`
+      : `WhatsApp: ${phone}`;
+    const body = preview(incoming.body ?? `[${incoming.type}]`);
+    await Promise.all(
+      staff.map((user) =>
+        notificationService.dispatch({
+          userId: String(user._id),
+          type: 'system',
+          title,
+          body,
+          // One notification per message per person, not per recipient list —
+          // Meta's own waMessageId is already the right dedup key.
+          idempotencyKey: `wa-inbound:${incoming.waMessageId ?? conversation._id}:${user._id}`,
+          metadata: { conversationId: String(conversation._id), customerPhone: phone },
+        })
+      )
+    );
+  } catch (err) {
+    logger.warn('Failed to notify staff of inbound WhatsApp message', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
 }
 
 export const whatsappService = {
@@ -334,6 +372,8 @@ export const whatsappService = {
             unreadCount: (conversation.unreadCount ?? 0) + 1,
           }
         );
+
+        await notifyNewInboundMessage(conversation, phone, incoming);
 
         // Meta opt-out/opt-in compliance for ordinary shared-inbox customers:
         // stored above like any other inbound message (so it stays visible in

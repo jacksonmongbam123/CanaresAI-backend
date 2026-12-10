@@ -93,6 +93,7 @@ export const calendarService = {
       externalEventId: null,
       recurrenceRule: input.recurrenceRule ?? null,
       exceptions: [],
+      reminderSentAt: null,
       status: 'confirmed',
     });
 
@@ -150,12 +151,17 @@ export const calendarService = {
       throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Event endAt must be after startAt');
     }
 
+    // A reschedule earns its own "starting soon" notification — reset the
+    // flag whenever startAt actually moves, not on every unrelated edit.
+    const startMoved = updates.startAt && nextStart.getTime() !== new Date(existing.startAt).getTime();
+
     const updated = await CalendarEventRepository.updateOne(
       { _id: eventId, userId },
       {
         ...updates,
         ...(updates.startAt ? { startAt: nextStart.toISOString() } : {}),
         ...(updates.endAt ? { endAt: nextEnd.toISOString() } : {}),
+        ...(startMoved ? { reminderSentAt: null } : {}),
       }
     );
 

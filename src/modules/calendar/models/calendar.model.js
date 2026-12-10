@@ -29,6 +29,12 @@ const calendarEventSchema = new Schema(
     recurrenceRule: { type: String, default: null },
     exceptions: [{ type: Date }],
     status: { type: String, enum: ['confirmed', 'cancelled'], default: 'confirmed' },
+    // Set once the "starting soon" notification has gone out for the current
+    // startAt value; cleared (null) whenever startAt changes so a reschedule
+    // gets its own reminder. See event-reminder.worker.js. Recurrence is
+    // handed off to Google rather than expanded locally (see createEvent),
+    // so only the stored occurrence's own startAt is ever reminded about.
+    reminderSentAt: { type: Date, default: null },
   },
   { timestamps: true }
 );

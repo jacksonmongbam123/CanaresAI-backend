@@ -37,4 +37,22 @@ export const notificationsController = {
       next(err);
     }
   },
+
+  async registerPushToken(req, res, next) {
+    try {
+      const record = await notificationsService.registerPushToken(req.user.id, req.body);
+      sendSuccess(res, record);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async unregisterPushToken(req, res, next) {
+    try {
+      await notificationsService.unregisterPushToken(req.body.token);
+      sendSuccess(res, { removed: true });
+    } catch (err) {
+      next(err);
+    }
+  },
 };

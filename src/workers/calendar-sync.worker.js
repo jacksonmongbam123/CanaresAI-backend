@@ -106,9 +106,15 @@ export async function processCalendarSyncJob(data) {
       };
 
       if (existing) {
-        await CalendarEventRepository.updateOne({ _id: existing._id, userId }, payload);
+        // A pull that moves startAt earns the event a fresh "starting soon"
+        // reminder, same as an edit made in-app (see calendar.service.js).
+        const startMoved = new Date(payload.startAt).getTime() !== new Date(existing.startAt).getTime();
+        await CalendarEventRepository.updateOne(
+          { _id: existing._id, userId },
+          { ...payload, ...(startMoved ? { reminderSentAt: null } : {}) }
+        );
       } else {
-        await CalendarEventRepository.create(payload);
+        await CalendarEventRepository.create({ ...payload, reminderSentAt: null });
       }
       pulled++;
     }

@@ -1,5 +1,6 @@
 import { CollectionRepository } from '../../utils/store.js';
 import {
+  DevicePushTokenModel,
   NotificationDeliveryModel,
   NotificationModel,
   NotificationPreferenceModel,
@@ -13,4 +14,8 @@ export const NotificationDeliveryRepository = new CollectionRepository(
 export const NotificationPreferenceRepository = new CollectionRepository(
   'notificationPreferences',
   NotificationPreferenceModel
+);
+export const DevicePushTokenRepository = new CollectionRepository(
+  'devicePushTokens',
+  DevicePushTokenModel
 );

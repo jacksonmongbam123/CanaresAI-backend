@@ -46,6 +46,9 @@ const envSchema = z.object({
   // Lets tests point the adapter at a local stand-in instead of Meta's real API,
   // the same way RAZORPAY_API_BASE_URL does for Razorpay. Defaults to the real one.
   WHATSAPP_GRAPH_BASE_URL: z.string().trim().default('https://graph.facebook.com'),
+  // Same idea for push notifications: tests point this at a local stand-in
+  // instead of Expo's real endpoint. Defaults to the real one.
+  EXPO_PUSH_API_URL: z.string().trim().default('https://exp.host/--/api/v2/push/send'),
   WHATSAPP_AUTO_REPLY: optionalString,
   // Which account owns the shared WhatsApp inbox; see whatsapp.service.js.
   WHATSAPP_OWNER_EMAIL: optionalString,

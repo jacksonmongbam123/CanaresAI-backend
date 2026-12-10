@@ -56,6 +56,14 @@ export const notificationService = {
           { jobId: `notif-email-${String(delivery._id)}` }
         );
       }
+      if (channel === 'push') {
+        await enqueueJob(
+          QUEUES.NOTIFICATION,
+          'send-notification-push',
+          { deliveryId: String(delivery._id) },
+          { jobId: `notif-push-${String(delivery._id)}` }
+        );
+      }
     }
 
     emitToUser(params.userId, SOCKET_EVENTS.NOTIFICATION_NEW, notification);

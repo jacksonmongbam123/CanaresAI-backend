@@ -13,10 +13,13 @@ import { processDocumentJob } from './document.worker.js';
 import { processEmbeddingJob } from './embedding.worker.js';
 import { processNotificationJob } from './notification.worker.js';
 import { processOcrJob } from './ocr.worker.js';
+import { checkUpcomingEventReminders } from './event-reminder.worker.js';
 import { processReminderJob } from './reminder.worker.js';
 import { processWhatsappOutboundJob } from './whatsapp-outbound.worker.js';
 
 const activeWorkers = [];
+const EVENT_REMINDER_POLL_MS = 60_000;
+let eventReminderInterval = null;
 
 const WORKER_REGISTRY = [
   { queue: QUEUES.AI_CALL, concurrency: 4, handler: processCallAnalysisJob },
@@ -76,11 +79,33 @@ export async function startWorkers() {
   if (env.AGENT_ENABLED) {
     await recoverStaleAgentRuns();
   }
+
+  // Unlike the reminder queue (a precise job scheduled per occurrence), this
+  // is a simple poll — see event-reminder.worker.js for why. .unref() keeps
+  // it from holding a bare `node` process (a one-off script, a test run)
+  // open just for this; a real server stays up on its own HTTP listener
+  // regardless.
+  if (!eventReminderInterval) {
+    eventReminderInterval = setInterval(() => {
+      checkUpcomingEventReminders().catch((err) => {
+        logger.error('Event reminder poll failed', { error: err instanceof Error ? err.message : String(err) });
+      });
+    }, EVENT_REMINDER_POLL_MS);
+    eventReminderInterval.unref?.();
+    // Also run once immediately rather than waiting a full interval after startup.
+    checkUpcomingEventReminders().catch((err) => {
+      logger.error('Event reminder poll failed', { error: err instanceof Error ? err.message : String(err) });
+    });
+  }
 }
 
 export async function stopWorkers() {
   await Promise.all(activeWorkers.map((w) => w.close().catch(() => {})));
   activeWorkers.length = 0;
+  if (eventReminderInterval) {
+    clearInterval(eventReminderInterval);
+    eventReminderInterval = null;
+  }
 }
 
 // Allow running as standalone worker process: `npm run backend:worker`

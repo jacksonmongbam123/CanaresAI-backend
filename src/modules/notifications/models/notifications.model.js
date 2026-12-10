@@ -42,6 +42,19 @@ const notificationPreferenceSchema = new Schema(
   { timestamps: true }
 );
 
+// One row per installed app (an Expo push token). `token` is the unique key
+// rather than `{ userId, token }` — a device belongs to whoever most recently
+// logged in on it, so re-registering under a different account rebinds it
+// instead of leaving a stale duplicate pointed at the old user.
+const devicePushTokenSchema = new Schema(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    token: { type: String, required: true, unique: true },
+    platform: { type: String, enum: ['ios', 'android', 'web'], default: 'android' },
+  },
+  { timestamps: true }
+);
+
 export const NotificationModel =
   mongoose.models.Notification || mongoose.model('Notification', notificationSchema, 'notifications');
 export const NotificationDeliveryModel =
@@ -50,3 +63,6 @@ export const NotificationDeliveryModel =
 export const NotificationPreferenceModel =
   mongoose.models.NotificationPreference ||
   mongoose.model('NotificationPreference', notificationPreferenceSchema, 'notificationPreferences');
+export const DevicePushTokenModel =
+  mongoose.models.DevicePushToken ||
+  mongoose.model('DevicePushToken', devicePushTokenSchema, 'devicePushTokens');

@@ -2,7 +2,11 @@ import { Router } from 'express';
 import { authenticate } from '../../middleware/authenticate.js';
 import { validate } from '../../middleware/validate.js';
 import { notificationsController } from './controllers/notifications.controller.js';
-import { updatePreferencesSchema } from './validators/notifications.validator.js';
+import {
+  registerPushTokenSchema,
+  unregisterPushTokenSchema,
+  updatePreferencesSchema,
+} from './validators/notifications.validator.js';
 
 const router = Router();
 
@@ -14,6 +18,16 @@ router.put(
   '/preferences',
   validate({ body: updatePreferencesSchema }),
   notificationsController.updatePreferences
+);
+router.post(
+  '/push-token',
+  validate({ body: registerPushTokenSchema }),
+  notificationsController.registerPushToken
+);
+router.delete(
+  '/push-token',
+  validate({ body: unregisterPushTokenSchema }),
+  notificationsController.unregisterPushToken
 );
 
 export default router;
