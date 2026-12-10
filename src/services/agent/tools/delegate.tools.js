@@ -257,11 +257,14 @@ function registerDelegateTool(specialistId) {
     }),
     async handler(ctx, args) {
       const deadlineAt = Date.now() + INNER_MAX_TURNS * INNER_TURN_TIMEOUT_MS + INNER_CLOSE_TIMEOUT_MS;
+      // No tool call anywhere else in this engine logs its own args/result content (only
+      // metadata — names, ids, counts) — keep that convention here too, since `instruction`
+      // can echo text the model pulled from a document, call transcript, or OCR result.
       logger.info('agent.specialist.delegate', {
         runId: ctx.runId,
         userId: ctx.userId,
         specialist: specialistId,
-        instruction: args.instruction,
+        instructionLength: args.instruction.length,
       });
       const outcome = await runSpecialist(specialistId, ctx, args.instruction, args.context, deadlineAt);
       logger.info('agent.specialist.result', {
