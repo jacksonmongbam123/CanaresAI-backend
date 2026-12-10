@@ -95,6 +95,13 @@ const agentStepSchema = new Schema(
     risk: { type: String, enum: ['read', 'write', 'sensitive'], default: null },
     args: { type: Schema.Types.Mixed, default: null },
     argsHash: { type: String, default: null },
+    // Task 5 (multi-agent coordination): which specialist agent this tool call was
+    // attributed to, derived deterministically from the tool's own registry entry —
+    // never from the model's own say-so. Null for steps with no tool (plan/final).
+    specialistId: { type: String, enum: ['calendar', 'documents', 'reminders', 'communication'], default: null },
+    // Set when this step's result was reused from an earlier identical (tool, args)
+    // call in the same run rather than re-executed — see dedup.js.
+    dedupedFrom: { type: Schema.Types.ObjectId, ref: 'AgentStep', default: null },
     status: {
       type: String,
       enum: [
@@ -133,6 +140,10 @@ const agentApprovalSchema = new Schema(
     // Binds the approval decision to the exact arguments it was shown for; editing the
     // arguments before approving re-hashes (section 4.5, section 9.3).
     argsHash: { type: String, required: true },
+    // Task 5: which specialist this sensitive/write action belongs to, so the person
+    // deciding sees who (not just what) is asking — same deterministic source as the
+    // step's own specialistId.
+    specialistId: { type: String, enum: ['calendar', 'documents', 'reminders', 'communication'], default: null },
     summary: { type: String, default: '' },
     risk: { type: String, enum: ['read', 'write', 'sensitive'], required: true },
     // User-edited arguments, set only if the user changed them before approving (section

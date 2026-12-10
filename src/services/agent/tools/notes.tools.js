@@ -5,6 +5,7 @@ import { notesService } from '../../../modules/notes/services/notes.service.js';
 export function registerNotesTools() {
   registerTool({
     name: 'notes.search',
+    specialist: 'documents',
     description: "Search the user's notes by title/body text. Omit the query to list recent notes.",
     risk: 'read',
     idempotent: true,
@@ -21,6 +22,7 @@ export function registerNotesTools() {
 
   registerTool({
     name: 'notes.create',
+    specialist: 'documents',
     description: 'Create a new note for the user with a title and/or body.',
     risk: 'write',
     idempotent: false,

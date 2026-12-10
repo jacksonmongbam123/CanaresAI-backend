@@ -17,6 +17,8 @@ import { DEFAULT_WRITE_CAP_PER_RUN, requiresApproval } from './policy.js';
 import { formatToolResultForModel } from './prompts.js';
 import { getTool, validateToolCall } from './registry.js';
 import { checkFinalAnswerGrounded, normalizeVerifyResult } from './verifier.js';
+import { findDuplicateStep } from './dedup.js';
+import { specialistForTool } from './specialists.js';
 
 const MAX_GROUNDING_CORRECTIONS = 1;
 
@@ -47,7 +49,22 @@ async function heartbeat(runId) {
   await AgentRunRepository.updateOne({ _id: runId }, { heartbeatAt: new Date() });
 }
 
-async function finalizeRun(run, { status, finalAnswer, terminationReason, error, tokensUsed }) {
+/** Task 5: observational only, never blocks the run (the plan is advisory — the model
+ *  is free to take a shorter or different path than it sketched). Logs when a specialist
+ *  the plan named never actually ran a step, so a developer can tell whether the plan
+ *  and the execution habitually disagree, without that disagreement failing anyone's run. */
+function logSpecialistPlanCoverage(run, steps) {
+  const planned = new Set((run.plan?.steps || []).map((s) => s?.specialist).filter(Boolean));
+  if (planned.size === 0) return;
+  const executed = new Set(steps.filter((s) => s.type === 'tool_call' && s.specialistId).map((s) => s.specialistId));
+  const missing = [...planned].filter((id) => !executed.has(id));
+  if (missing.length > 0) {
+    logger.info('agent.specialist.plan_coverage', { runId: String(run._id), planned: [...planned], executed: [...executed], missing });
+  }
+}
+
+async function finalizeRun(run, { status, finalAnswer, terminationReason, error, tokensUsed, steps }) {
+  if (steps) logSpecialistPlanCoverage(run, steps);
   await AgentRunRepository.updateOne(
     { _id: String(run._id) },
     {
@@ -103,13 +120,27 @@ function computeWriteCount(steps) {
   return steps.filter((s) => s.type === 'tool_call' && s.status === 'succeeded' && s.risk === 'write').length;
 }
 
+/** Task 5: how many tool calls each specialist has already made this run, recomputed
+ *  from persisted steps every invocation — same pattern as computeTaint/computeWriteCount
+ *  above, so it is correct across a resume after approval or a crash recovery, not just
+ *  within one in-memory loop. Counts every attempted call (including one later found to
+ *  be a duplicate or over the cap) so the cap itself cannot be bypassed by retrying. */
+function computeSpecialistCallCounts(steps) {
+  const counts = {};
+  for (const s of steps) {
+    if (s.type !== 'tool_call' || !s.specialistId) continue;
+    counts[s.specialistId] = (counts[s.specialistId] || 0) + 1;
+  }
+  return counts;
+}
+
 /**
  * Executes one already-approved (or auto-approved) tool call: claims the step row,
  * runs the handler, runs its verify() post-condition, records the outcome. Never
  * throws — a tool failure is recorded on the step and fed back to the model as data,
  * not raised to the caller, so one bad call does not crash the run.
  */
-async function executeStep({ run, index, tool, args, requestId }) {
+async function executeStep({ run, index, tool, args, requestId, specialistId }) {
   const stepKey = `${run._id}:${index}`;
   const argsHash = hashArgs(args);
   let step = await AgentStepRepository.create({
@@ -122,6 +153,7 @@ async function executeStep({ run, index, tool, args, requestId }) {
     risk: tool.risk,
     args: capForStorage(args),
     argsHash,
+    specialistId: specialistId ?? null,
     status: 'running',
   });
 
@@ -307,6 +339,9 @@ export async function processRun(runId) {
   let nextIndex = steps.length > 0 ? Math.max(...steps.map((s) => s.index)) + 1 : 1;
   let tokensUsed = Number(run.tokensUsed) || 0;
   let groundingCorrections = 0;
+  // Task 5 (multi-agent coordination): per-specialist call budget, dedup, and decision
+  // logging. Recomputed from persisted steps, same as the counters above.
+  let specialistCallCounts = computeSpecialistCallCounts(steps);
 
   const deadlineAt = run.startedAt ? new Date(run.startedAt).getTime() + env.AGENT_RUN_TIMEOUT_MS : Date.now() + env.AGENT_RUN_TIMEOUT_MS;
 
@@ -323,7 +358,7 @@ export async function processRun(runId) {
             { role: 'user', parts: [{ text: 'You have reached the step limit. Give your final answer now, using only what you have already found; do not call any more tools.' }] },
           ],
           tools: [],
-          systemInstruction: buildSystemInstruction(),
+          systemInstruction: buildSystemInstruction({ plan: run.plan }),
         },
         { userId: String(run.userId), runId: String(run._id), operation: 'agent.turn.close_out' }
       );
@@ -333,6 +368,7 @@ export async function processRun(runId) {
         finalAnswer: closing.text || 'I was not able to finish within the step limit for this run.',
         terminationReason: 'max_steps',
         tokensUsed,
+        steps,
       });
       return;
     }
@@ -344,7 +380,7 @@ export async function processRun(runId) {
     let turn;
     try {
       turn = await aiGateway.generateWithTools(
-        { contents, tools: getToolDeclarations(), systemInstruction: buildSystemInstruction() },
+        { contents, tools: getToolDeclarations(), systemInstruction: buildSystemInstruction({ plan: run.plan }) },
         { userId: String(run.userId), runId: String(run._id), operation: 'agent.turn', timeoutMs: Math.min(remainingMs, 30_000) }
       );
     } catch (err) {
@@ -394,6 +430,7 @@ export async function processRun(runId) {
           : 'I was not able to confirm that every action in my answer actually completed successfully this run. Please check the run\'s step log before relying on it.',
         terminationReason: grounded.ok ? 'final_answer' : 'failed_verification',
         tokensUsed,
+        steps,
       });
       return;
     }
@@ -422,10 +459,70 @@ export async function processRun(runId) {
 
       const { tool, args } = validation;
       toolCallCount += 1;
+      const specialistId = specialistForTool(tool.name);
+      const argsHashForDedup = hashArgs(args);
+
+      // Task 5: decide which specialist this call belongs to, and log that decision —
+      // deterministic, from the registry, never from anything the model said.
+      if (specialistId) {
+        logger.info('agent.specialist.decision', { runId: String(run._id), stepIndex: index, specialist: specialistId, tool: tool.name });
+      }
+
+      // Task 5: avoid duplicate task execution — the same (tool, args) pair already
+      // succeeded once in this run, so reuse that outcome instead of doing the work
+      // (or asking for approval) again.
+      const duplicate = findDuplicateStep(steps, tool.name, argsHashForDedup);
+      if (duplicate) {
+        const reused = await AgentStepRepository.create({
+          runId: String(run._id),
+          userId: String(run.userId),
+          index,
+          stepKey: `${run._id}:${index}`,
+          type: 'tool_call',
+          toolName: tool.name,
+          risk: tool.risk,
+          args: capForStorage(args),
+          argsHash: argsHashForDedup,
+          specialistId,
+          status: 'succeeded',
+          resultSummary: `(duplicate call — reusing the result of step ${duplicate.index})`,
+          resultPayload: duplicate.resultPayload,
+          dedupedFrom: duplicate._id,
+          latencyMs: 0,
+        });
+        steps = [...steps, reused];
+        specialistCallCounts[specialistId] = (specialistCallCounts[specialistId] || 0) + 1;
+        logger.info('agent.specialist.dedup', { runId: String(run._id), tool: tool.name, reusedStepIndex: duplicate.index });
+        continue;
+      }
+
+      // Task 5: per-specialist execution limit, independent of the run's global cap —
+      // one specialist being chatty should not silently eat the whole run's budget.
+      if (specialistId && (specialistCallCounts[specialistId] || 0) >= env.AGENT_MAX_CALLS_PER_SPECIALIST) {
+        const capped = await AgentStepRepository.create({
+          runId: String(run._id),
+          userId: String(run.userId),
+          index,
+          stepKey: `${run._id}:${index}`,
+          type: 'tool_call',
+          toolName: tool.name,
+          risk: tool.risk,
+          args: capForStorage(args),
+          argsHash: argsHashForDedup,
+          specialistId,
+          status: 'failed',
+          error: `The ${specialistId} specialist has reached its call limit for this run (${env.AGENT_MAX_CALLS_PER_SPECIALIST}).`,
+        });
+        steps = [...steps, capped];
+        specialistCallCounts[specialistId] = (specialistCallCounts[specialistId] || 0) + 1;
+        logger.warn('agent.specialist.limit_reached', { runId: String(run._id), specialist: specialistId, limit: env.AGENT_MAX_CALLS_PER_SPECIALIST });
+        continue;
+      }
+
       const decision = requiresApproval({ risk: tool.risk, autonomy: run.autonomy, tainted, writeCountThisRun: writeCount, writeCap: DEFAULT_WRITE_CAP_PER_RUN });
 
       if (decision.approval) {
-        const argsHash = hashArgs(args);
+        const argsHash = argsHashForDedup;
         const pendingStep = await AgentStepRepository.create({
           runId: String(run._id),
           userId: String(run.userId),
@@ -436,6 +533,7 @@ export async function processRun(runId) {
           risk: tool.risk,
           args: capForStorage(args),
           argsHash,
+          specialistId,
           status: 'pending',
           resultSummary: decision.reason,
         });
@@ -447,17 +545,20 @@ export async function processRun(runId) {
           toolName: tool.name,
           args: capForStorage(args),
           argsHash,
+          specialistId,
           summary: decision.reason,
           risk: tool.risk,
           status: 'pending',
           expiresAt,
           purgeAt: new Date(expiresAt.getTime() + 24 * 60 * 60 * 1000),
         });
+        if (specialistId) specialistCallCounts[specialistId] = (specialistCallCounts[specialistId] || 0) + 1;
         await AgentRunRepository.updateOne({ _id: runId }, { status: 'awaiting_approval', tokensUsed });
         emitToUser(String(run.userId), SOCKET_EVENTS.AGENT_APPROVAL_REQUIRED, {
           runId: String(run._id),
           approvalId: String(approval._id),
           toolName: tool.name,
+          specialist: specialistId,
           summary: decision.reason,
           args,
           expiresAt: approval.expiresAt,
@@ -465,11 +566,19 @@ export async function processRun(runId) {
         return; // end the job here; a decision resumes it via a new job
       }
 
-      const executed = await executeStep({ run, index, tool, args, requestId: run.requestId });
+      const executed = await executeStep({ run, index, tool, args, requestId: run.requestId, specialistId });
       steps = [...steps, executed];
+      if (specialistId) specialistCallCounts[specialistId] = (specialistCallCounts[specialistId] || 0) + 1;
       if (executed.status === 'succeeded' && tool.risk === 'write') writeCount += 1;
       if (executed.status === 'succeeded' && tool.taintSource) tainted = true;
       await AgentRunRepository.updateOne({ _id: runId }, { stepCount: steps.length, tokensUsed });
+      emitToUser(String(run.userId), SOCKET_EVENTS.AGENT_STEP, {
+        runId: String(run._id),
+        stepIndex: executed.index,
+        toolName: executed.toolName,
+        specialist: specialistId,
+        status: executed.status,
+      });
     }
   }
 }

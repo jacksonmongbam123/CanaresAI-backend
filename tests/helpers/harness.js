@@ -36,6 +36,20 @@ function sampleFromSchema(schema, name, prompt) {
       return /BADDATE/.test(prompt) ? 'next tuesday-ish' : tomorrow.toISOString().slice(0, 10);
     case 'ambiguityNote':
       return '';
+    // Task 5 (multi-agent coordination): a specialist's inner loop closes with a
+    // structured { result, proposedTool, proposedArgs } call (delegate.tools.js). The
+    // orchestrator's own planner also samples a `specialist` enum field the same
+    // generic way as `riskHint` already does — neither needs special-casing here
+    // (it's advisory text, not something tests assert on), but a test driving the
+    // "specialist proposes an action, orchestrator carries it out" path needs to
+    // control these two deterministically, so they read a sentinel out of the whole
+    // prompt (the same convention requestedDate/BADDATE already uses above).
+    case 'proposedTool':
+      return /PROPOSE:([a-zA-Z_.]+)/.exec(prompt)?.[1] || '';
+    case 'proposedArgs':
+      // Lazy match: stops at the first closing brace, so the scripted args object
+      // must be flat (string/number/boolean values only, no nested {} or []).
+      return /PROPOSEARGS:(\{.*?\})/.exec(prompt)?.[1] || '';
     default:
       return `test ${name}`;
   }

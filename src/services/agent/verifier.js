@@ -44,6 +44,11 @@ const TOOL_TO_CLAIM_KIND = {
   'calendar.delete': 'delete',
   'reminders.delete': 'delete',
   'calendar.update': 'update',
+  // Task 5: every specialist's write/sensitive tools, so a run spanning several
+  // specialists is grounded against ALL of their contributions, not just calendar's.
+  'reminders.update': 'update',
+  'reminders.complete': 'update',
+  'ocr.extract': 'update',
   'notify.send_to_self': 'send',
 };
 

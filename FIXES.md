@@ -87,9 +87,10 @@ How each item was established:
 
 ## Tests
 
-`npm test` runs 123 automated tests (about 40 seconds, no external services). They start the
+`npm test` runs 130 automated tests (about 48 seconds, no external services). They start the
 real server with local stand-ins for Gemini, Twilio recordings and SMTP. See `AGENT.md` for the
-41 tests covering the agent execution engine and its tools.
+48 tests covering the agent execution engine, its tools, and (Task 5) its multi-agent
+coordination layer.
 
 ## Known gaps, not changed
 

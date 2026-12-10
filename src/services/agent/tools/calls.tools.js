@@ -8,6 +8,7 @@ import { callsService } from '../../../modules/calls/services/calls.service.js';
 export function registerCallsTools() {
   registerTool({
     name: 'calls.list',
+    specialist: 'communication',
     description: "List the user's call records (most recent first).",
     risk: 'read',
     idempotent: true,
@@ -30,6 +31,7 @@ export function registerCallsTools() {
 
   registerTool({
     name: 'calls.get_summary',
+    specialist: 'communication',
     description: "Retrieve the AI-generated summary for one of the user's calls by id.",
     risk: 'read',
     idempotent: true,
@@ -54,6 +56,7 @@ export function registerCallsTools() {
 
   registerTool({
     name: 'calls.get_transcript',
+    specialist: 'communication',
     description: "Retrieve the transcript for one of the user's calls by id, where authorized (the caller's own call records only).",
     risk: 'read',
     idempotent: true,
@@ -72,6 +75,7 @@ export function registerCallsTools() {
 
   registerTool({
     name: 'calls.get_intent',
+    specialist: 'communication',
     description: "Retrieve the detected caller intent for one of the user's calls by id.",
     risk: 'read',
     idempotent: true,

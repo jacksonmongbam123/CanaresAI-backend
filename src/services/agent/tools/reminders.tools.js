@@ -5,6 +5,7 @@ import { remindersService } from '../../../modules/reminders/services/reminders.
 export function registerRemindersTools() {
   registerTool({
     name: 'reminders.list',
+    specialist: 'reminders',
     description: "List the user's scheduled reminders.",
     risk: 'read',
     idempotent: true,
@@ -25,6 +26,7 @@ export function registerRemindersTools() {
 
   registerTool({
     name: 'reminders.create',
+    specialist: 'reminders',
     description: 'Create a reminder for the user at a specific UTC time.',
     risk: 'write',
     idempotent: false,
@@ -48,6 +50,7 @@ export function registerRemindersTools() {
 
   registerTool({
     name: 'reminders.update',
+    specialist: 'reminders',
     description:
       'Update one of the user\'s reminders by id — title, scheduled time, timezone, recurrence, or status. Only the fields provided are changed.',
     risk: 'write',
@@ -79,6 +82,7 @@ export function registerRemindersTools() {
 
   registerTool({
     name: 'reminders.complete',
+    specialist: 'reminders',
     description: "Mark one of the user's reminders as completed, cancelling its pending schedule.",
     risk: 'write',
     idempotent: true,
@@ -98,6 +102,7 @@ export function registerRemindersTools() {
 
   registerTool({
     name: 'reminders.delete',
+    specialist: 'reminders',
     description: "Permanently delete one of the user's reminders by id.",
     risk: 'sensitive',
     idempotent: true,

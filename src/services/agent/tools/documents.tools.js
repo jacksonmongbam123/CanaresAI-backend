@@ -6,6 +6,7 @@ import { answerFromChunks, retrieveChunks } from '../../../modules/document-chat
 export function registerDocumentsTools() {
   registerTool({
     name: 'documents.list',
+    specialist: 'documents',
     description: "List the user's uploaded documents (name, status, summary when available).",
     risk: 'read',
     idempotent: true,
@@ -27,6 +28,7 @@ export function registerDocumentsTools() {
 
   registerTool({
     name: 'documents.get_info',
+    specialist: 'documents',
     description:
       "Retrieve metadata and status for one of the user's documents by id — name, processing status, page count, and whether analysis has completed. Use documents.summarize for the actual summary content.",
     risk: 'read',
@@ -51,6 +53,7 @@ export function registerDocumentsTools() {
 
   registerTool({
     name: 'documents.summarize',
+    specialist: 'documents',
     description: "Get the stored summary, key topics, entities and action items for one of the user's documents by id.",
     risk: 'read',
     idempotent: true,
@@ -67,6 +70,7 @@ export function registerDocumentsTools() {
 
   registerTool({
     name: 'documents.search',
+    specialist: 'documents',
     description:
       'Search across one or more of the user\'s documents for passages relevant to a query. Returns the best-matching excerpts with document name, page and a relevance score — the same retrieval document chat uses.',
     risk: 'read',
@@ -100,6 +104,7 @@ export function registerDocumentsTools() {
 
   registerTool({
     name: 'documents.ask',
+    specialist: 'documents',
     description:
       'Ask a question against one or more of the user\'s documents and get a grounded answer with cited sources, using the same retrieval-augmented generation document chat uses. Does not create a visible document-chat thread.',
     risk: 'read',

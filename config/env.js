@@ -75,6 +75,10 @@ const envSchema = z.object({
   AGENT_RUN_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
   AGENT_APPROVAL_TTL_HOURS: z.coerce.number().int().positive().default(24),
   AGENT_MAX_CONCURRENT_RUNS: z.coerce.number().int().positive().default(2),
+  // Task 5 (multi-agent coordination): caps how many tool calls any single specialist
+  // can make within one run, independent of the global AGENT_MAX_TOOL_CALLS — so one
+  // chatty specialist can't quietly consume the whole run's budget.
+  AGENT_MAX_CALLS_PER_SPECIALIST: z.coerce.number().int().positive().default(6),
 });
 
 const parsed = envSchema.safeParse(process.env);

@@ -10,6 +10,7 @@ import { ocrService } from '../../../modules/ocr/services/ocr.service.js';
 export function registerOcrTools() {
   registerTool({
     name: 'ocr.list',
+    specialist: 'documents',
     description: "List the user's OCR jobs (uploaded images) with their status and extracted result, if any.",
     risk: 'read',
     idempotent: true,
@@ -31,6 +32,7 @@ export function registerOcrTools() {
 
   registerTool({
     name: 'ocr.get',
+    specialist: 'documents',
     description: "Retrieve the previously extracted text and fields for one of the user's OCR jobs by id.",
     risk: 'read',
     idempotent: true,
@@ -55,6 +57,7 @@ export function registerOcrTools() {
 
   registerTool({
     name: 'ocr.extract',
+    specialist: 'documents',
     description:
       'Re-run text/field extraction on one of the user\'s already-uploaded images by OCR job id. Use this to (re)produce extracted information; it does not accept new image uploads.',
     risk: 'write',

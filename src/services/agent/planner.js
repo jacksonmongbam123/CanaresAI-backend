@@ -14,6 +14,13 @@ const planSchema = {
         properties: {
           description: { type: Type.STRING, description: 'What this step accomplishes, in a few words.' },
           riskHint: { type: Type.STRING, enum: ['read', 'write', 'sensitive'], description: 'Best guess at this step\'s risk tier.' },
+          specialist: {
+            type: Type.STRING,
+            enum: ['calendar', 'documents', 'reminders', 'communication'],
+            description:
+              'Which specialist agent owns this step: Calendar (availability/events), Documents (documents/notes/OCR), ' +
+              'Reminders, or Communication (calls, notifying the user). Omit if no specialist clearly applies.',
+          },
         },
         required: ['description'],
       },

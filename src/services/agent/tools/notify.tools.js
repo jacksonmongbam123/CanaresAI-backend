@@ -5,6 +5,7 @@ import { notificationService } from '../../../services/email/notification.servic
 export function registerNotifyTools() {
   registerTool({
     name: 'notify.send_to_self',
+    specialist: 'communication',
     description:
       "Send the user a notification (in-app, and by email if they have email notifications on) with a title and body. Use for anything the user should see even if they are not watching this conversation.",
     // Any outbound message is sensitive per the policy table (section 4.5), even one

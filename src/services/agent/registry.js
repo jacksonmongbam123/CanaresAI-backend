@@ -18,6 +18,13 @@ import { AppError, ERROR_CODES } from '../../constants/errors.js';
 
 const tools = new Map();
 
+/**
+ * The four specialist agents (Task 5: multi-agent coordination). This is the
+ * single source of truth for valid ids — src/services/agent/specialists.js
+ * holds the human-facing labels/descriptions and must use the same ids.
+ */
+export const SPECIALIST_IDS = ['calendar', 'documents', 'reminders', 'communication'];
+
 function jsonSchemaTypeToGemini(node) {
   if (!node || typeof node !== 'object') return { type: Type.STRING };
   if (Array.isArray(node.enum) && node.enum.length) {
@@ -82,6 +89,12 @@ function assertNoUserIdArg(name, zodArgsSchema) {
  *   handler's own successful return already is the verification.
  * @param {(result) => string} [def.summarize] - short string for the step log and the
  *   model's next turn; must never include args verbatim, only the outcome.
+ * @param {'calendar'|'documents'|'reminders'|'communication'} [def.specialist] - which
+ *   specialist agent (Task 5) owns this tool. Every built-in tool declares one; it is
+ *   optional in the schema only so a future one-off tool isn't forced into a bucket it
+ *   doesn't fit. Used for delegation routing, per-specialist execution caps, and
+ *   decision logging — never for authorization, which every tool's handler already
+ *   does itself by scoping to ctx.userId.
  */
 export function registerTool(def) {
   if (!def?.name || typeof def.name !== 'string') throw new Error('Tool requires a name');
@@ -93,6 +106,9 @@ export function registerTool(def) {
     throw new Error(`Tool "${def.name}": risk must be read, write or sensitive`);
   }
   if (typeof def.handler !== 'function') throw new Error(`Tool "${def.name}": handler is required`);
+  if (def.specialist && !SPECIALIST_IDS.includes(def.specialist)) {
+    throw new Error(`Tool "${def.name}": unknown specialist "${def.specialist}" (must be one of ${SPECIALIST_IDS.join(', ')})`);
+  }
   assertNoUserIdArg(def.name, def.args);
 
   const parameters = zodToGeminiParameters(def.args);
@@ -111,6 +127,7 @@ export function registerTool(def) {
     handler: def.handler,
     verify: def.verify ?? null,
     summarize: def.summarize ?? ((result) => (typeof result === 'string' ? result : 'Done.')),
+    specialist: def.specialist ?? null,
   });
 }
 
@@ -125,6 +142,7 @@ export function listTools() {
     risk: t.risk,
     idempotent: t.idempotent,
     parameters: t.parameters,
+    specialist: t.specialist,
   }));
 }
 
@@ -134,6 +152,19 @@ export function getFunctionDeclarations() {
     description: t.description,
     parameters: t.parameters,
   }));
+}
+
+/** Same as getFunctionDeclarations, restricted to a given set of tool names — used to
+ *  scope a specialist's inner loop to only the tools it is permitted to call. */
+export function getFunctionDeclarationsFor(names) {
+  const allowed = new Set(names);
+  return [...tools.values()]
+    .filter((t) => allowed.has(t.name))
+    .map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }));
+}
+
+export function listToolsBySpecialist(specialistId) {
+  return [...tools.values()].filter((t) => t.specialist === specialistId);
 }
 
 /**

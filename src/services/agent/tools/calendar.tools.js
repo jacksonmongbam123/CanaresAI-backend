@@ -13,6 +13,7 @@ function withinRange(evt, fromIso, toIso) {
 export function registerCalendarTools() {
   registerTool({
     name: 'calendar.list',
+    specialist: 'calendar',
     description:
       'List the user\'s calendar events, optionally restricted to a date range (ISO 8601 timestamps). Omit both dates to list all upcoming/known events.',
     risk: 'read',
@@ -42,6 +43,7 @@ export function registerCalendarTools() {
 
   registerTool({
     name: 'calendar.check_availability',
+    specialist: 'calendar',
     description: "Check the user's free/busy status for a given date (ISO date or date-time; defaults to today if unparseable).",
     risk: 'read',
     idempotent: true,
@@ -56,6 +58,7 @@ export function registerCalendarTools() {
 
   registerTool({
     name: 'calendar.search',
+    specialist: 'calendar',
     description:
       'Search the user\'s calendar events by a keyword matched against title/description, optionally restricted to a date range.',
     risk: 'read',
@@ -88,6 +91,7 @@ export function registerCalendarTools() {
 
   registerTool({
     name: 'calendar.create',
+    specialist: 'calendar',
     description: 'Create a new calendar event for the user. Flags conflicts with existing events but does not block on them.',
     risk: 'write',
     idempotent: false,
@@ -121,6 +125,7 @@ export function registerCalendarTools() {
 
   registerTool({
     name: 'calendar.update',
+    specialist: 'calendar',
     description:
       'Update one of the user\'s calendar events by id. Only the fields provided are changed. Setting status to "cancelled" soft-cancels the event without deleting it (it can be set back to "confirmed" later); this does not use calendar.delete\'s permanent removal.',
     risk: 'write',
@@ -160,6 +165,7 @@ export function registerCalendarTools() {
 
   registerTool({
     name: 'calendar.delete',
+    specialist: 'calendar',
     description: 'Permanently delete one of the user\'s calendar events by id.',
     risk: 'sensitive',
     idempotent: true,
