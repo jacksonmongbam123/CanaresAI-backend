@@ -55,6 +55,38 @@ export function registerCalendarTools() {
   });
 
   registerTool({
+    name: 'calendar.search',
+    description:
+      'Search the user\'s calendar events by a keyword matched against title/description, optionally restricted to a date range.',
+    risk: 'read',
+    idempotent: true,
+    args: z.object({
+      query: z.string().min(1).max(200),
+      fromIso: z.string().datetime({ offset: true }).optional(),
+      toIso: z.string().datetime({ offset: true }).optional(),
+    }),
+    async handler(ctx, args) {
+      const events = await calendarService.listEvents(ctx.userId);
+      const needle = args.query.trim().toLowerCase();
+      const matches = events
+        .filter((e) => (e.title || '').toLowerCase().includes(needle) || (e.description || '').toLowerCase().includes(needle))
+        .filter((e) => (args.fromIso || args.toIso ? withinRange(e, args.fromIso, args.toIso) : true));
+      return matches.map((e) => ({
+        id: String(e._id),
+        title: e.title,
+        description: e.description,
+        startAt: e.startAt,
+        endAt: e.endAt,
+        timezone: e.timezone,
+        status: e.status,
+      }));
+    },
+    summarize(result) {
+      return result.length ? `Found ${result.length} matching event(s).` : 'No matching events found.';
+    },
+  });
+
+  registerTool({
     name: 'calendar.create',
     description: 'Create a new calendar event for the user. Flags conflicts with existing events but does not block on them.',
     risk: 'write',
@@ -84,6 +116,45 @@ export function registerCalendarTools() {
     },
     summarize(result) {
       return `Created event "${result.title}"${result.conflicts.length ? ` (conflicts with: ${result.conflicts.join(', ')})` : ''}.`;
+    },
+  });
+
+  registerTool({
+    name: 'calendar.update',
+    description:
+      'Update one of the user\'s calendar events by id. Only the fields provided are changed. Setting status to "cancelled" soft-cancels the event without deleting it (it can be set back to "confirmed" later); this does not use calendar.delete\'s permanent removal.',
+    risk: 'write',
+    idempotent: false,
+    args: z.object({
+      eventId: z.string().min(1),
+      title: z.string().min(1).max(200).optional(),
+      description: z.string().max(2000).optional(),
+      startAt: z.string().datetime({ offset: true }).optional(),
+      endAt: z.string().datetime({ offset: true }).optional(),
+      timezone: z.string().min(1).optional(),
+      status: z.enum(['confirmed', 'cancelled']).optional(),
+    }),
+    async handler(ctx, args) {
+      const { eventId, ...updates } = args;
+      const updated = await calendarService.updateEvent(ctx.userId, eventId, updates);
+      return {
+        id: String(updated._id),
+        title: updated.title,
+        startAt: updated.startAt,
+        endAt: updated.endAt,
+        status: updated.status,
+      };
+    },
+    async verify(ctx, args, result) {
+      const events = await calendarService.listEvents(ctx.userId);
+      const found = events.find((e) => String(e._id) === result.id);
+      if (!found) return { ok: false, note: 'Event not found on re-read after update.' };
+      if (args.title && found.title !== args.title) return { ok: false, note: 'Title does not reflect the update.' };
+      if (args.status && found.status !== args.status) return { ok: false, note: 'Status does not reflect the update.' };
+      return { ok: true };
+    },
+    summarize(result) {
+      return `Updated event "${result.title}".`;
     },
   });
 

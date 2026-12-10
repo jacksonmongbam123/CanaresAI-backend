@@ -3,16 +3,23 @@ import { registerDocumentsTools } from './documents.tools.js';
 import { registerNotesTools } from './notes.tools.js';
 import { registerRemindersTools } from './reminders.tools.js';
 import { registerNotifyTools } from './notify.tools.js';
+import { registerOcrTools } from './ocr.tools.js';
+import { registerCallsTools } from './calls.tools.js';
 
 let registered = false;
 
 /**
  * Registers every built-in tool exactly once per process. Idempotent so it is
  * safe to call from both app boot and a test file that imports it directly.
- * WhatsApp, telephony and subscription-changing tools are deliberately never
- * registered here (report section 4.4 / section 9.5) — the shared inbox and
- * unreviewed auto-reply need their own hardening first, and payments/plan
- * changes are never exposed to the model.
+ *
+ * calls.tools.js and ocr.tools.js only expose *read* access to call/OCR records
+ * the user already has (summaries, transcripts, caller intent, extracted text)
+ * plus re-running extraction on an already-uploaded image — never placing a
+ * call, sending a WhatsApp message, or uploading a new image. WhatsApp
+ * messaging, outbound call placement, and subscription-changing tools are
+ * deliberately never registered here (report section 4.4 / section 9.5) — the
+ * shared inbox and unreviewed auto-reply need their own hardening first, and
+ * payments/plan changes are never exposed to the model.
  */
 export function registerAllTools() {
   if (registered) return;
@@ -21,5 +28,7 @@ export function registerAllTools() {
   registerNotesTools();
   registerRemindersTools();
   registerNotifyTools();
+  registerOcrTools();
+  registerCallsTools();
   registered = true;
 }

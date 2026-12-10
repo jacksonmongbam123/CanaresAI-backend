@@ -47,6 +47,56 @@ export function registerRemindersTools() {
   });
 
   registerTool({
+    name: 'reminders.update',
+    description:
+      'Update one of the user\'s reminders by id — title, scheduled time, timezone, recurrence, or status. Only the fields provided are changed.',
+    risk: 'write',
+    idempotent: false,
+    args: z.object({
+      reminderId: z.string().min(1),
+      title: z.string().min(1).max(240).optional(),
+      scheduledAtUtc: z.string().datetime({ offset: true }).optional(),
+      timezone: z.string().min(1).optional(),
+      recurrenceRule: z.enum(['none', 'daily', 'weekly', 'monthly']).optional(),
+      status: z.enum(['scheduled', 'completed', 'cancelled']).optional(),
+    }),
+    async handler(ctx, args) {
+      const { reminderId, ...updates } = args;
+      const updated = await remindersService.update(ctx.userId, reminderId, updates);
+      return { id: String(updated._id), title: updated.title, scheduledAtUtc: updated.scheduledAtUtc, status: updated.status };
+    },
+    async verify(ctx, args, result) {
+      const found = await remindersService.getOne(ctx.userId, result.id).catch(() => null);
+      if (!found) return { ok: false, note: 'Reminder not found on re-read after update.' };
+      if (args.title && found.reminder.title !== args.title) return { ok: false, note: 'Title does not reflect the update.' };
+      if (args.status && found.reminder.status !== args.status) return { ok: false, note: 'Status does not reflect the update.' };
+      return { ok: true };
+    },
+    summarize(result) {
+      return `Updated reminder "${result.title}" (status: ${result.status}).`;
+    },
+  });
+
+  registerTool({
+    name: 'reminders.complete',
+    description: "Mark one of the user's reminders as completed, cancelling its pending schedule.",
+    risk: 'write',
+    idempotent: true,
+    args: z.object({ reminderId: z.string().min(1) }),
+    async handler(ctx, args) {
+      const updated = await remindersService.complete(ctx.userId, args.reminderId);
+      return { id: String(updated._id), title: updated.title, status: updated.status };
+    },
+    async verify(ctx, args) {
+      const found = await remindersService.getOne(ctx.userId, args.reminderId).catch(() => null);
+      return found?.reminder.status === 'completed' ? { ok: true } : { ok: false, note: 'Reminder is not marked completed on re-read.' };
+    },
+    summarize(result) {
+      return `Marked reminder "${result.title}" as completed.`;
+    },
+  });
+
+  registerTool({
     name: 'reminders.delete',
     description: "Permanently delete one of the user's reminders by id.",
     risk: 'sensitive',

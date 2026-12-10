@@ -72,21 +72,50 @@ summarize}`. Registration:
 
 Registered tools wrap existing services only; none of them is new business logic:
 
-| Tool | Risk | Wraps |
-|---|---|---|
-| `calendar.list`, `calendar.check_availability` | read | `calendarService` |
-| `calendar.create` | write | `calendarService.createEvent` |
-| `calendar.delete` | **sensitive** | `calendarService.deleteEvent` |
-| `documents.list`, `documents.get_summary`, `documents.search` | read (taint source) | `documentsService`, the extracted `retrieveChunks()` |
-| `notes.search` (taint source), `notes.create` | read / write | `notesService` |
-| `reminders.list` | read | `remindersService` |
-| `reminders.create` | write | `remindersService` |
-| `reminders.delete` | **sensitive** | `remindersService` |
-| `notify.send_to_self` | **sensitive** | `notificationService.dispatch` |
+| Tool | Risk | Wraps | Input | Output |
+|---|---|---|---|---|
+| `calendar.list` | read | `calendarService.listEvents` | `{fromIso?, toIso?}` (ISO datetimes) | `Event[]` (`id,title,description,startAt,endAt,timezone,status`) |
+| `calendar.search` | read | `calendarService.listEvents` (filtered) | `{query, fromIso?, toIso?}` | `Event[]` (same shape as `calendar.list`) |
+| `calendar.check_availability` | read | `calendarService.checkAvailability` | `{startAt, endAt, timezone}` | `{available, conflicts}` |
+| `calendar.create` | write | `calendarService.createEvent` | `{title, description?, startAt, endAt, timezone}` | `{id, title, startAt, endAt}` |
+| `calendar.update` | write | `calendarService.updateEvent` | `{eventId, title?, description?, startAt?, endAt?, timezone?, status?('confirmed'\|'cancelled')}` | `{id, title, startAt, endAt, status}` |
+| `calendar.delete` | **sensitive** | `calendarService.deleteEvent` | `{eventId}` | `{deleted: true, eventId}` |
+| `documents.search` | read (taint source) | `retrieveChunks()` (extracted from document-chat) | `{documentIds[1-20], query}` | `{matches: [{documentId, documentName, pageNumber, excerpt, score}]}` or `{matches: [], note}` |
+| `documents.get_info` | read | `documentsService.getDocument` | `{documentId}` | `{id, name, status, mimeType, pageCount, classification, hasAnalysis}` |
+| `documents.summarize` | read (taint source) | `documentsService.getSummary` | `{documentId}` | `{status, summary, keyTopics, entities, actionItems, ...}` (service's own summary shape) |
+| `documents.ask` | read (taint source) | `retrieveChunks()` + extracted `answerFromChunks()` (same RAG prompt/model call as document chat) | `{documentIds[1-20], question}` | `{answer, sources: [{documentId, documentName, pageNumber, chunkId, excerpt, score}]}` |
+| `notes.search` (taint source), `notes.create` | read / write | `notesService` | — (unchanged from the first pass) | — |
+| `reminders.list` | read | `remindersService.list` | `{}` | `Reminder[]` |
+| `reminders.create` | write | `remindersService.create` | `{title, scheduledAtUtc, timezone}` | `{id, title, scheduledAtUtc, status}` |
+| `reminders.update` | write | `remindersService.update` | `{reminderId, title?, scheduledAtUtc?, timezone?, recurrenceRule?, status?('scheduled'\|'completed'\|'cancelled')}` | `{id, title, scheduledAtUtc, status}` |
+| `reminders.complete` | write | `remindersService.complete` | `{reminderId}` | `{id, title, status:'completed'}` |
+| `reminders.delete` | **sensitive** | `remindersService.delete` | `{reminderId}` | `{deleted: true, reminderId}` |
+| `ocr.list` | read | `ocrService.listJobs` | `{}` | `OcrJob[]` (`id, originalName, status, reviewStatus, hasResult`) |
+| `ocr.get` | read (taint source) | `ocrService.getJob` | `{ocrJobId}` | `{id, originalName, status, reviewStatus, errorMessage, extractedText, extractedFields}` (corrected values preferred over raw) |
+| `ocr.extract` | write | `ocrService.reprocess` | `{ocrJobId}` | service's own re-queue result; re-run status readable afterward via `ocr.get` |
+| `calls.list` | read | `callsService.listCalls` | `{}` | `Call[]` (`id, callerNumber, direction, status, startedAt, durationSeconds`) |
+| `calls.get_summary` | read (taint source) | `callsService.getSummary` | `{callId}` | `{callId, summary, callerIntent, actionItems, analysisVersion}` or `{callId, summary: null}` |
+| `calls.get_transcript` | read (taint source) | `callsService.getTranscript` | `{callId}` | `{callId, text, turns}` or `{callId, text: null, turns: []}` |
+| `calls.get_intent` | read | `callsService.getCallDetail` | `{callId}` | `{callId, callerIntent, status}` |
+| `notify.send_to_self` | **sensitive** | `notificationService.dispatch` | — (unchanged from the first pass) | — |
 
-WhatsApp, telephony, and anything that touches subscriptions/billing are deliberately **not**
-registered — WhatsApp needs its own hardening first, and payments must never be reachable by a
-model.
+"Where authorized" for the calls and OCR tools means the same ownership scoping every tool
+here gets for free: every lookup is scoped `{_id, userId}` by the underlying service, so a
+call/OCR record that isn't the caller's own simply isn't found (`404` surfaced as a failed
+step, not a crash) — confirmed by an integration test where user B's `calls.get_transcript`
+call against user A's call fails cleanly. `documents.ask` deliberately does **not** go through
+`documentChatService.askQuestion`'s `DocumentChat`/`DocumentMessage` persistence — it calls
+retrieval and the same grounded-answer prompt/model call directly (extracted into
+`answerFromChunks()`, used by both), so an agent's RAG questions never create a thread that
+shows up in the user's own document-chat list. `ocr.extract` cannot accept new image bytes —
+the agent has no upload channel — so "extract information from uploaded images" means
+re-running extraction on an image the user already uploaded via the existing `/ocr/upload`
+endpoint; uploading itself stays an existing-API-only action.
+
+WhatsApp, telephony (placing/receiving calls), and anything that touches subscriptions/billing
+are deliberately **not** registered — WhatsApp needs its own hardening first, payments must
+never be reachable by a model, and the calls tools above are read-only against call records
+that already exist.
 
 ### Policy gate (`services/agent/policy.js`)
 
@@ -188,8 +217,11 @@ if asked to extend this later.
 
 ## Tests
 
-`npm test` — 114/114 passing (the pre-existing 82, 18 new unit tests, 14 new integration
-tests). The integration suite (`tests/agent-api.test.js`) drives the real HTTP API, the real
+`npm test` — 123/123 passing (the pre-existing 82, 18 unit tests, 14 integration tests for the
+orchestrator/approvals/recovery, and 9 more in `tests/agent-tools.test.js` exercising every tool
+added or changed for Task 3 — registry shape plus a real end-to-end run per tool, with each
+write's effect confirmed via the existing non-agent API). The integration suite
+(`tests/agent-api.test.js`) drives the real HTTP API, the real
 orchestrator, and the real worker, with only the Gemini HTTP call faked (`tests/helpers/
 harness.js`'s `gemini.scriptTools([...])` scripts a sequence of model turns, including
 function-calling turns). It covers: the full "prepare me for tomorrow's meetings" workflow
