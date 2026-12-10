@@ -133,6 +133,21 @@ export const documentsService = {
     return { document: sanitizeDocument(doc), pages, analysis };
   },
 
+  /** Raw file bytes for viewing/downloading — the doc's own stored copy, not a re-derived export. */
+  async getFileContent(userId, documentId) {
+    const doc = await DocumentRepository.findOne({ _id: documentId, userId });
+    if (!doc) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Document not found');
+    if (!doc.storageKey) {
+      throw new AppError(404, ERROR_CODES.STORAGE_ERROR, 'This document has no stored file to view');
+    }
+    const buffer = await storageService.readPrivateObject(doc.storageKey);
+    return {
+      buffer,
+      mimeType: doc.mimeType || 'application/octet-stream',
+      fileName: doc.originalName || doc.name || 'document',
+    };
+  },
+
   async getStatus(userId, documentId) {
     const doc = await DocumentRepository.findOne({ _id: documentId, userId });
     if (!doc) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Document not found');

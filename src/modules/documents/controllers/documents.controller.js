@@ -72,6 +72,22 @@ export const documentsController = {
     }
   },
 
+  async content(req, res, next) {
+    try {
+      const { buffer, mimeType, fileName } = await documentsService.getFileContent(
+        req.user.id,
+        String(req.params.id)
+      );
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Content-Disposition', `inline; filename="${fileName.replace(/"/g, '')}"`);
+      res.setHeader('Content-Length', String(buffer.length));
+      res.setHeader('Cache-Control', 'private, max-age=0, no-cache');
+      res.status(200).send(buffer);
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async status(req, res, next) {
     try {
       const result = await documentsService.getStatus(req.user.id, String(req.params.id));

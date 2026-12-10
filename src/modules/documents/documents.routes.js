@@ -16,6 +16,7 @@ router.get('/', documentsController.list);
 router.get('/:id', documentsController.getOne);
 router.delete('/:id', documentsController.deleteOne);
 router.get('/:id/status', documentsController.status);
+router.get('/:id/content', documentsController.content);
 router.post('/:id/analyze', documentsController.analyze);
 router.get('/:id/summary', documentsController.summary);
 
