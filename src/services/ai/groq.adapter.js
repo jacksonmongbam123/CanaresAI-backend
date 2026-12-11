@@ -1,0 +1,286 @@
+import { env } from '../../../config/env.js';
+import { AppError, ERROR_CODES } from '../../constants/errors.js';
+import { logger } from '../../utils/logger.js';
+import { isRetryableAiError, retryDelayMs } from './gemini.adapter.js';
+
+/**
+ * Groq's API is OpenAI-compatible (chat.completions, tool calling, JSON mode),
+ * so this adapter's job is almost entirely translation: Gemini-shaped
+ * `contents`/`tools`/`systemInstruction` in, OpenAI-shaped `messages`/`tools`
+ * out, and the reverse on the way back. This lets the agent engine (and
+ * ai.gateway.js) stay provider-agnostic — it is written once against the
+ * Gemini shape and never has to know which provider actually served a call.
+ *
+ * Scope: only the text/tool-calling paths used by the agent loop
+ * (generateWithTools, generateText, generateStructuredOutput) are implemented
+ * here. Embeddings, audio transcription and TTS always stay on Gemini — see
+ * ai.gateway.js — because Groq's free tier does not offer a drop-in
+ * equivalent for those.
+ */
+
+const RETRY_ATTEMPTS = 3;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function getGroqApiKey() {
+  const apiKey = process.env.GROQ_API_KEY || env.GROQ_API_KEY;
+  if (!apiKey) {
+    throw new AppError(
+      503,
+      ERROR_CODES.AI_PROVIDER_ERROR,
+      'Groq API key is not configured on the server. Set GROQ_API_KEY (and AI_PROVIDER=groq) in Settings > Secrets.'
+    );
+  }
+  return apiKey;
+}
+
+async function withRetry(operation, fn) {
+  let lastErr;
+  for (let attempt = 1; attempt <= RETRY_ATTEMPTS; attempt += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (attempt === RETRY_ATTEMPTS || !isRetryableAiError(err)) throw err;
+      const wait = retryDelayMs(attempt);
+      logger.warn('Groq call failed, retrying', {
+        operation,
+        attempt,
+        nextAttemptInMs: wait,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      await sleep(wait);
+    }
+  }
+  throw lastErr;
+}
+
+async function callGroq(body, { timeoutMs, requestId } = {}) {
+  const apiKey = getGroqApiKey();
+  const controller = timeoutMs ? new AbortController() : null;
+  const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+  try {
+    const res = await fetch(`${env.GROQ_BASE_URL}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: controller?.signal,
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      const err = new Error(`Groq API ${res.status}: ${errText || res.statusText}`);
+      err.status = res.status;
+      throw err;
+    }
+    return await res.json();
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new AppError(504, ERROR_CODES.AI_PROVIDER_ERROR, 'Model turn timed out', { requestId });
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** Gemini `contents` (role: user/model/function, parts: text|functionCall|functionResponse)
+ *  -> OpenAI `messages` (role: system/user/assistant/tool, with tool_calls/tool_call_id).
+ *  Gemini pairs each model functionCall with the function response that follows it, by
+ *  position rather than by id — so ids are synthesized here, one per functionCall, reused
+ *  on the immediately following functionResponse for the matching tool name. */
+function toOpenAiMessages({ contents, systemInstruction }) {
+  const messages = [];
+  const systemText = (systemInstruction?.parts ?? []).map((p) => p.text ?? '').join('\n').trim();
+  if (systemText) messages.push({ role: 'system', content: systemText });
+
+  let callIdSeq = 0;
+  const pendingCallIdsByName = [];
+
+  for (const entry of contents ?? []) {
+    const parts = entry.parts ?? [];
+    if (entry.role === 'function') {
+      const fr = parts.find((p) => p.functionResponse)?.functionResponse;
+      if (!fr) continue;
+      const id = pendingCallIdsByName.shift()?.id ?? `call_${callIdSeq}`;
+      messages.push({
+        role: 'tool',
+        tool_call_id: id,
+        content: typeof fr.response?.content === 'string' ? fr.response.content : JSON.stringify(fr.response),
+      });
+      continue;
+    }
+
+    const functionCallParts = parts.filter((p) => p.functionCall);
+    if (entry.role === 'model' && functionCallParts.length > 0) {
+      const tool_calls = functionCallParts.map((p) => {
+        callIdSeq += 1;
+        const id = `call_${callIdSeq}`;
+        pendingCallIdsByName.push({ id, name: p.functionCall.name });
+        return {
+          id,
+          type: 'function',
+          function: { name: p.functionCall.name, arguments: JSON.stringify(p.functionCall.args ?? {}) },
+        };
+      });
+      messages.push({ role: 'assistant', content: null, tool_calls });
+      continue;
+    }
+
+    const text = parts
+      .filter((p) => typeof p.text === 'string')
+      .map((p) => p.text)
+      .join('');
+    messages.push({ role: entry.role === 'model' ? 'assistant' : 'user', content: text });
+  }
+
+  return messages;
+}
+
+function toOpenAiTools(tools) {
+  if (!tools?.length) return undefined;
+  return tools.map((t) => ({
+    type: 'function',
+    function: { name: t.name, description: t.description, parameters: t.parameters },
+  }));
+}
+
+export const groqAdapter = {
+  async generateWithTools({ contents, tools, systemInstruction } = {}, options = {}) {
+    const start = Date.now();
+    const model = options.model || env.GROQ_MODEL;
+    const messages = toOpenAiMessages({ contents, systemInstruction });
+    const openAiTools = toOpenAiTools(tools);
+
+    try {
+      const call = withRetry('generateWithTools', () =>
+        callGroq(
+          {
+            model,
+            messages,
+            ...(openAiTools ? { tools: openAiTools, tool_choice: 'auto' } : {}),
+          },
+          { timeoutMs: options.timeoutMs, requestId: options.requestId }
+        )
+      );
+      const response = await call;
+      const message = response.choices?.[0]?.message ?? {};
+      const functionCalls = (message.tool_calls ?? []).map((tc) => {
+        let args = {};
+        try {
+          args = JSON.parse(tc.function?.arguments ?? '{}');
+        } catch {
+          args = {};
+        }
+        return { name: tc.function?.name, args };
+      });
+      const text = message.content ?? '';
+      const latencyMs = Date.now() - start;
+      const totalTokens = response.usage?.total_tokens ?? Math.ceil((JSON.stringify(messages).length + text.length) / 4);
+
+      logger.info('AI gateway generateWithTools completed', {
+        provider: 'groq',
+        model,
+        latencyMs,
+        functionCallCount: functionCalls.length,
+        totalTokens,
+        requestId: options.requestId,
+      });
+
+      return {
+        output: { functionCalls, text },
+        functionCalls,
+        text,
+        finishReason: response.choices?.[0]?.finish_reason ?? null,
+        provider: 'groq',
+        model,
+        latencyMs,
+        estimatedTokens: totalTokens,
+      };
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.error('Groq generateWithTools error', { error: msg, model, requestId: options.requestId });
+      throw new AppError(502, ERROR_CODES.AI_PROVIDER_ERROR, `AI tool-calling generation failed: ${msg}`);
+    }
+  },
+
+  async generateText(input, options = {}) {
+    const start = Date.now();
+    const model = options.model || env.GROQ_MODEL;
+    const messages = [];
+    if (options.systemInstruction) {
+      const sysText = (options.systemInstruction.parts ?? []).map((p) => p.text ?? '').join('\n');
+      if (sysText.trim()) messages.push({ role: 'system', content: sysText });
+    }
+    messages.push({ role: 'user', content: input });
+
+    try {
+      const response = await withRetry('generateText', () =>
+        callGroq({ model, messages }, { timeoutMs: options.timeoutMs, requestId: options.requestId })
+      );
+      const text = response.choices?.[0]?.message?.content ?? '';
+      const latencyMs = Date.now() - start;
+      const estimatedTokens = response.usage?.total_tokens ?? Math.ceil((input.length + text.length) / 4);
+
+      logger.info('AI gateway generateText completed', {
+        provider: 'groq',
+        model,
+        latencyMs,
+        estimatedTokens,
+        requestId: options.requestId,
+      });
+
+      return { output: text, provider: 'groq', model, latencyMs, estimatedTokens };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.error('Groq generateText error', { error: msg, model, requestId: options.requestId });
+      throw new AppError(502, ERROR_CODES.AI_PROVIDER_ERROR, `AI generation failed: ${msg}`);
+    }
+  },
+
+  async generateStructuredOutput(schema, input, options = {}) {
+    const start = Date.now();
+    const model = options.model || env.GROQ_MODEL;
+    const schemaHint = `Respond with ONLY valid JSON matching this JSON Schema, no commentary, no markdown fences:\n${JSON.stringify(
+      schema
+    )}`;
+    const messages = [];
+    const sysParts = [schemaHint];
+    if (options.systemInstruction) {
+      sysParts.unshift((options.systemInstruction.parts ?? []).map((p) => p.text ?? '').join('\n'));
+    }
+    messages.push({ role: 'system', content: sysParts.filter(Boolean).join('\n\n') });
+    messages.push({ role: 'user', content: input });
+
+    try {
+      const response = await withRetry('generateStructuredOutput', () =>
+        callGroq(
+          { model, messages, response_format: { type: 'json_object' } },
+          { timeoutMs: options.timeoutMs, requestId: options.requestId }
+        )
+      );
+      const rawJson = (response.choices?.[0]?.message?.content ?? '{}').trim();
+      const parsed = JSON.parse(rawJson);
+      const latencyMs = Date.now() - start;
+      const estimatedTokens = response.usage?.total_tokens ?? Math.ceil((input.length + rawJson.length) / 4);
+
+      logger.info('AI gateway generateStructuredOutput completed', {
+        provider: 'groq',
+        model,
+        latencyMs,
+        estimatedTokens,
+        requestId: options.requestId,
+      });
+
+      return { output: parsed, provider: 'groq', model, latencyMs, estimatedTokens };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.error('Groq generateStructuredOutput error', { error: msg, model, requestId: options.requestId });
+      throw new AppError(502, ERROR_CODES.AI_PROVIDER_ERROR, `Structured AI generation failed: ${msg}`);
+    }
+  },
+};

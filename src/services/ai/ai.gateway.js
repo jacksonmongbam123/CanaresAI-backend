@@ -1,6 +1,18 @@
+import { env } from '../../../config/env.js';
 import { UsageLogRepository } from '../../modules/subscriptions/subscriptions.repository.js';
 import { subscriptionsService } from '../../modules/subscriptions/services/subscriptions.service.js';
 import { geminiAdapter } from './gemini.adapter.js';
+import { groqAdapter } from './groq.adapter.js';
+
+/**
+ * Text/tool-calling provider, switched with AI_PROVIDER ('gemini' | 'groq') — change
+ * the env var and restart, no redeploy or code change needed. Embeddings, audio
+ * transcription and TTS below always use geminiAdapter directly regardless of this
+ * switch: Groq's free tier has no drop-in equivalent for those.
+ */
+function textAdapter() {
+  return env.AI_PROVIDER === 'groq' ? groqAdapter : geminiAdapter;
+}
 
 function redactPii(text) {
   return text
@@ -29,13 +41,13 @@ async function recordUsage(res, operation, options) {
 export const aiGateway = {
   async generateText(input, options = {}) {
     const cleanInput = options.redactPii ? redactPii(input) : input;
-    const res = await geminiAdapter.generateText(cleanInput, options);
+    const res = await textAdapter().generateText(cleanInput, options);
     await recordUsage(res, options.operation || 'generateText', options);
     return res;
   },
 
   async generateStructuredOutput(schema, input, options = {}) {
-    const res = await geminiAdapter.generateStructuredOutput(schema, input, options);
+    const res = await textAdapter().generateStructuredOutput(schema, input, options);
     await recordUsage(res, options.operation || 'generateStructuredOutput', options);
     return res;
   },
@@ -59,7 +71,7 @@ export const aiGateway = {
   },
 
   async classifyIntent(text, schema, options = {}) {
-    const res = await geminiAdapter.generateStructuredOutput(schema, text, {
+    const res = await textAdapter().generateStructuredOutput(schema, text, {
       ...options,
       thinkingLevel: 'LOW',
     });
@@ -76,7 +88,7 @@ export const aiGateway = {
     if (options.userId) {
       await subscriptionsService.assertQuota(options.userId, 'ai_tokens');
     }
-    const res = await geminiAdapter.generateWithTools(input, options);
+    const res = await textAdapter().generateWithTools(input, options);
     await recordUsage(res, options.operation || 'agent.turn', options);
     return res;
   },

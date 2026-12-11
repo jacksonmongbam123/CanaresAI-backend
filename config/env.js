@@ -29,6 +29,15 @@ const envSchema = z.object({
   AI_EMBEDDING_MODEL: z.string().trim().default('gemini-embedding-2'),
   // Model used to transcribe call recordings; falls back to AI_DEFAULT_TEXT_MODEL when blank
   AI_TRANSCRIBE_MODEL: optionalString,
+  // Which text/tool-calling provider the agent (and generateText/generateStructuredOutput)
+  // run against. Switch by changing this one variable and restarting — no code change,
+  // no redeploy needed. Embeddings, audio transcription and TTS stay on Gemini regardless
+  // (Groq's free tier does not cover those in a directly swappable way).
+  AI_PROVIDER: z.enum(['gemini', 'groq']).default('gemini'),
+  GROQ_API_KEY: optionalString,
+  GROQ_MODEL: z.string().trim().default('llama-3.3-70b-versatile'),
+  // OpenAI-compatible base URL; overridable so tests can point it at a local stand-in.
+  GROQ_BASE_URL: z.string().trim().default('https://api.groq.com/openai/v1'),
   STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
   S3_BUCKET: optionalString,
   S3_REGION: z.string().trim().default('auto'),
@@ -136,6 +145,7 @@ export const env = {
   HAS_SMTP: Boolean(raw.SMTP_HOST && raw.SMTP_FROM),
   HAS_RAZORPAY: Boolean(raw.RAZORPAY_KEY_ID && raw.RAZORPAY_KEY_SECRET),
   HAS_WHATSAPP: Boolean(raw.WHATSAPP_ACCESS_TOKEN && raw.WHATSAPP_PHONE_NUMBER_ID),
+  HAS_GROQ: Boolean(raw.GROQ_API_KEY),
   WHATSAPP_GRAPH_VERSION: raw.WHATSAPP_GRAPH_VERSION || 'v21.0',
   // Inbound messages are answered by the assistant unless this is 'false'.
   WHATSAPP_AUTO_REPLY: raw.WHATSAPP_AUTO_REPLY !== 'false',
