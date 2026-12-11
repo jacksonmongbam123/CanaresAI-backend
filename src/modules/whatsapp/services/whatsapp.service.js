@@ -431,6 +431,17 @@ export const whatsappService = {
 
     for (const update of statuses) {
       if (!update.waMessageId) continue;
+      // Diagnostic: Meta's actual delivery outcome (sent/delivered/read/failed) for
+      // EVERY outbound message, including ones we don't keep a record of (link
+      // verification codes aren't stored in WhatsappMessageRepository) — this is
+      // the only place that outcome is ever visible, since Meta never lets you
+      // query it after the fact, only push it here once via webhook.
+      logger.info('WhatsApp delivery status', {
+        waMessageId: update.waMessageId,
+        recipient: update.recipient,
+        status: update.status,
+        errorMessage: update.errorMessage ?? null,
+      });
       try {
         await WhatsappMessageRepository.updateOne(
           { waMessageId: update.waMessageId },
