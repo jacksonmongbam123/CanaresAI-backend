@@ -111,6 +111,29 @@ export function trustOperators(filter) {
   return out;
 }
 
+/**
+ * MongoDB treats an update document with no top-level `$` operators as a full
+ * REPLACEMENT, not a partial update: every field the caller didn't list gets
+ * deleted from the stored document, silently. Every call site in this file
+ * only ever intends a partial patch ("change these fields, leave the rest"),
+ * so this always wraps a plain field-map in `$set` before it reaches the
+ * driver. If a caller ever passes real operators (e.g. `$inc`, `$push`)
+ * directly, those are left untouched and merged alongside `$set`.
+ */
+function toSetUpdate(update) {
+  if (!update || typeof update !== 'object') return update;
+  const setFields = {};
+  const rest = {};
+  for (const [key, value] of Object.entries(update)) {
+    if (key.startsWith('$')) {
+      rest[key] = value;
+    } else {
+      setFields[key] = value;
+    }
+  }
+  return Object.keys(setFields).length ? { ...rest, $set: setFields } : rest;
+}
+
 function sortItems(items, sort) {
   if (!sort) return items;
   const entries = Object.entries(sort);
@@ -204,7 +227,9 @@ export class CollectionRepository {
   async updateOne(filter, update) {
     if (isMongoConnected()) {
       const doc = await this.mongooseModel
-        .findOneAndUpdate(trustOperators(filter), { ...update, updatedAt: new Date() }, { returnDocument: 'after' })
+        .findOneAndUpdate(trustOperators(filter), toSetUpdate({ ...update, updatedAt: new Date() }), {
+          returnDocument: 'after',
+        })
         .lean();
       return doc ?? null;
     }
@@ -222,10 +247,10 @@ export class CollectionRepository {
 
   async updateMany(filter, update) {
     if (isMongoConnected()) {
-      const result = await this.mongooseModel.updateMany(trustOperators(filter), {
-        ...update,
-        updatedAt: new Date(),
-      });
+      const result = await this.mongooseModel.updateMany(
+        trustOperators(filter),
+        toSetUpdate({ ...update, updatedAt: new Date() })
+      );
       return result.modifiedCount ?? 0;
     }
 
