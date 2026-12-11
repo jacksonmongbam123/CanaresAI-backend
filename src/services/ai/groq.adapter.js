@@ -160,16 +160,32 @@ const GEMINI_TYPE_TO_JSON_SCHEMA = {
   NULL: 'null',
 };
 
-function toStandardJsonSchema(node) {
+/**
+ * `requiredKeys` names the properties the PARENT object marks required (if
+ * any) -- a property this node represents that is NOT in that list is
+ * optional, and the model frequently sends `null` for an optional argument
+ * it chooses not to use, rather than omitting the key entirely. Standard
+ * JSON Schema's `type: "string"` rejects `null` outright, which is exactly
+ * what made Groq reject every call that passed `null` for an unused
+ * optional field (e.g. calendar.list's fromIso/toIso). For a required
+ * property we keep the strict single type, since there `null` really is
+ * invalid input; for an optional one we widen the type to also accept
+ * `null` so a deliberate "I'm not using this" passes validation.
+ */
+function toStandardJsonSchema(node, { optional = false } = {}) {
   if (!node || typeof node !== 'object') return node;
   const out = {};
-  if (node.type) out.type = GEMINI_TYPE_TO_JSON_SCHEMA[node.type] ?? String(node.type).toLowerCase();
+  if (node.type) {
+    const mapped = GEMINI_TYPE_TO_JSON_SCHEMA[node.type] ?? String(node.type).toLowerCase();
+    out.type = optional && mapped !== 'null' ? [mapped, 'null'] : mapped;
+  }
   if (node.description) out.description = node.description;
   if (Array.isArray(node.enum)) out.enum = node.enum;
   if (node.properties) {
+    const requiredKeys = Array.isArray(node.required) ? node.required : [];
     out.properties = {};
     for (const [key, value] of Object.entries(node.properties)) {
-      out.properties[key] = toStandardJsonSchema(value);
+      out.properties[key] = toStandardJsonSchema(value, { optional: !requiredKeys.includes(key) });
     }
   }
   if (Array.isArray(node.required)) out.required = node.required;
