@@ -68,21 +68,38 @@ export function registerWebTools() {
     name: 'web.search',
     specialist: 'web',
     description:
-      'Search the public web for current information (news, prices, facts, anything time-sensitive) that is not in the calendar, documents, reminders or call records. Returns a short set of ranked results with a title, URL and snippet for each.',
+      'Search the public web for current information (news, prices, facts, anything time-sensitive) that is not in the calendar, documents, reminders or call records. Returns a short set of ranked results with a title, URL and snippet for each, and optionally a short list of relevant images.',
     risk: 'read',
     idempotent: true,
     taintSource: true,
     args: z.object({
       query: z.string().min(1).describe('The search query.'),
       maxResults: z.number().int().min(1).max(10).optional().describe('How many results to return (default 5, max 10).'),
+      includeImages: z
+        .boolean()
+        .optional()
+        .describe('Also return a short list of relevant image URLs with the search results (default false).'),
     }),
     async handler(_ctx, args) {
+      const includeImages = args.includeImages ?? false;
       const data = await callTavily('/search', {
         query: args.query,
         max_results: args.maxResults ?? 5,
         search_depth: 'basic',
+        include_images: includeImages,
+        // Descriptions cost extra tokens/credits on every call, so only ask Tavily for
+        // them when images were actually requested -- no point paying for them to sit
+        // unused on every plain text search.
+        include_image_descriptions: includeImages,
       });
       const results = Array.isArray(data?.results) ? data.results : [];
+      // Tavily returns `images` as an array of either plain URL strings, or
+      // {url, description} objects when include_image_descriptions is set --
+      // normalize both shapes to the same {url, description} here so callers
+      // (and the model) never have to branch on which one came back.
+      const images = Array.isArray(data?.images)
+        ? data.images.map((img) => (typeof img === 'string' ? { url: img, description: null } : { url: img.url ?? null, description: img.description ?? null }))
+        : [];
       return {
         query: args.query,
         answer: data?.answer ?? null,
@@ -92,10 +109,12 @@ export function registerWebTools() {
           snippet: r.content ?? null,
           score: r.score ?? null,
         })),
+        images,
       };
     },
     summarize(result) {
-      return `Found ${result.results.length} web result(s) for "${result.query}".`;
+      const imagePart = result.images.length ? `, ${result.images.length} image(s)` : '';
+      return `Found ${result.results.length} web result(s)${imagePart} for "${result.query}".`;
     },
   });
 }
