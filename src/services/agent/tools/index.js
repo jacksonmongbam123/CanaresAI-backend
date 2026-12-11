@@ -6,6 +6,7 @@ import { registerNotifyTools } from './notify.tools.js';
 import { registerOcrTools } from './ocr.tools.js';
 import { registerCallsTools } from './calls.tools.js';
 import { registerWhatsappTools } from './whatsapp.tools.js';
+import { registerWebTools } from './web.tools.js';
 import { registerDelegateTools } from './delegate.tools.js';
 
 let registered = false;
@@ -37,6 +38,7 @@ export function registerAllTools() {
   registerOcrTools();
   registerCallsTools();
   registerWhatsappTools();
+  registerWebTools();
   // Task 5 (multi-agent coordination): one delegate.* tool per specialist, registered
   // last so every specialist's own tools (above) already exist for registry.js to group.
   registerDelegateTools();

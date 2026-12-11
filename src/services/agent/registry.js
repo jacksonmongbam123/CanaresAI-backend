@@ -23,7 +23,7 @@ const tools = new Map();
  * single source of truth for valid ids — src/services/agent/specialists.js
  * holds the human-facing labels/descriptions and must use the same ids.
  */
-export const SPECIALIST_IDS = ['calendar', 'documents', 'reminders', 'communication'];
+export const SPECIALIST_IDS = ['calendar', 'documents', 'reminders', 'communication', 'web'];
 
 function jsonSchemaTypeToGemini(node) {
   if (!node || typeof node !== 'object') return { type: Type.STRING };

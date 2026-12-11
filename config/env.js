@@ -38,6 +38,12 @@ const envSchema = z.object({
   GROQ_MODEL: z.string().trim().default('llama-3.3-70b-versatile'),
   // OpenAI-compatible base URL; overridable so tests can point it at a local stand-in.
   GROQ_BASE_URL: z.string().trim().default('https://api.groq.com/openai/v1'),
+  // Web search (web.search tool, 'web' specialist) — Tavily's free tier (1,000
+  // credits/month, no card) is the one actually suited to an agent: it returns
+  // clean, already-summarized results meant to be fed straight to a model, rather
+  // than raw SERP HTML to parse. The tool is simply not registered without this key.
+  TAVILY_API_KEY: optionalString,
+  TAVILY_BASE_URL: z.string().trim().default('https://api.tavily.com'),
   STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
   S3_BUCKET: optionalString,
   S3_REGION: z.string().trim().default('auto'),
@@ -146,6 +152,7 @@ export const env = {
   HAS_RAZORPAY: Boolean(raw.RAZORPAY_KEY_ID && raw.RAZORPAY_KEY_SECRET),
   HAS_WHATSAPP: Boolean(raw.WHATSAPP_ACCESS_TOKEN && raw.WHATSAPP_PHONE_NUMBER_ID),
   HAS_GROQ: Boolean(raw.GROQ_API_KEY),
+  HAS_TAVILY: Boolean(raw.TAVILY_API_KEY),
   WHATSAPP_GRAPH_VERSION: raw.WHATSAPP_GRAPH_VERSION || 'v21.0',
   // Inbound messages are answered by the assistant unless this is 'false'.
   WHATSAPP_AUTO_REPLY: raw.WHATSAPP_AUTO_REPLY !== 'false',

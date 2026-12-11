@@ -36,6 +36,12 @@ export const SPECIALISTS = {
     description:
       "Reads the user's call summaries, transcripts and caller intent, and can notify the user of something themselves.",
   },
+  web: {
+    id: 'web',
+    label: 'Web',
+    description:
+      'Searches the public web for current information not already in the calendar, documents, reminders or call records — news, prices, facts about the outside world, anything time-sensitive.',
+  },
 };
 
 export function isKnownSpecialist(id) {

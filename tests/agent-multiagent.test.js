@@ -46,7 +46,7 @@ async function stepsOf(token, runId) {
 }
 
 describe('agent: specialist registry', () => {
-  it('assigns every tool to exactly one of the four specialists', async () => {
+  it('assigns every tool to exactly one of the five specialists', async () => {
     const user = await h.newUser();
     const res = await h.api('GET', '/agent/tools', { token: user.token });
     assert.equal(res.status, 200);
@@ -54,7 +54,7 @@ describe('agent: specialist registry', () => {
     const bySpecialist = {};
     for (const tool of res.data.tools) {
       assert.ok(
-        ['calendar', 'documents', 'reminders', 'communication'].includes(tool.specialist),
+        ['calendar', 'documents', 'reminders', 'communication', 'web'].includes(tool.specialist),
         `tool "${tool.name}" has no valid specialist (got ${tool.specialist})`
       );
       bySpecialist[tool.specialist] = (bySpecialist[tool.specialist] || 0) + 1;
@@ -62,11 +62,14 @@ describe('agent: specialist registry', () => {
     for (const id of ['calendar', 'documents', 'reminders', 'communication']) {
       assert.ok(bySpecialist[id] >= 2, `specialist "${id}" owns too few tools`);
     }
+    // web only owns one tool (web.search) so far — not held to the >=2 bar above.
+    assert.ok(bySpecialist.web >= 1, 'specialist "web" owns too few tools');
     const names = res.data.tools.map((t) => t.name);
     assert.ok(names.includes('delegate.calendar'));
     assert.ok(names.includes('delegate.documents'));
     assert.ok(names.includes('delegate.reminders'));
     assert.ok(names.includes('delegate.communication'));
+    assert.ok(names.includes('delegate.web'));
   });
 });
 
