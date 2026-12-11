@@ -6,6 +6,7 @@ import { formatToolResultForModel, specialistSystemRules } from '../prompts.js';
 import { getFunctionDeclarationsFor, getTool, registerTool } from '../registry.js';
 import { normalizeVerifyResult } from '../verifier.js';
 import { readToolNamesFor, SPECIALISTS, writableToolNamesFor } from '../specialists.js';
+import { withTimeout } from '../../../utils/async.js';
 
 /**
  * The delegate.* tools are what makes this a multi-agent engine rather than one tool
@@ -35,6 +36,12 @@ import { readToolNamesFor, SPECIALISTS, writableToolNamesFor } from '../speciali
 const INNER_MAX_TURNS = 4;
 const INNER_TURN_TIMEOUT_MS = 20_000;
 const INNER_CLOSE_TIMEOUT_MS = 15_000;
+// Same bound orchestrator.js applies to a top-level tool call — a read tool called
+// from inside a specialist's own loop (documents.ask doing RAG, ocr.extract, etc.) was
+// never actually subject to INNER_TURN_TIMEOUT_MS: that value only ever bounded the AI
+// model call that *decided* to call the tool, never the tool's own execution, so one
+// slow call could silently run for minutes with nothing here noticing.
+const TOOL_CALL_TIMEOUT_MS = 60_000;
 
 function transcriptOf(contents) {
   return contents
@@ -133,7 +140,8 @@ async function runSpecialist(specialistId, ctx, instruction, context, deadlineAt
       let result = null;
       let error = null;
       try {
-        result = await tool.handler(ctx, fc.args ?? {});
+        const callBudget = Math.min(TOOL_CALL_TIMEOUT_MS, Math.max(1000, deadlineAt - Date.now()));
+        result = await withTimeout(tool.handler(ctx, fc.args ?? {}), callBudget, `Tool "${fc.name}" took too long and was abandoned.`);
         const verdict = await normalizeVerifyResult(tool, ctx, fc.args ?? {}, result);
         if (!verdict.ok) error = verdict.note || 'Post-condition check failed.';
       } catch (err) {
@@ -256,7 +264,14 @@ function registerDelegateTool(specialistId) {
       context: z.record(z.string(), z.unknown()).optional(),
     }),
     async handler(ctx, args) {
-      const deadlineAt = Date.now() + INNER_MAX_TURNS * INNER_TURN_TIMEOUT_MS + INNER_CLOSE_TIMEOUT_MS;
+      // This tool's own inner loop budget (turns + close call), but never more than
+      // what's actually left of the run's real deadline — ctx.deadlineAt, set by the
+      // orchestrator. Without that cap this always granted itself a fresh ~95s on top
+      // of however much of the run's 120s budget earlier steps had already spent,
+      // which is exactly how a delegate.* call ended up running past the run's own
+      // "exceeded its time budget" cutoff instead of inside it.
+      const localBudget = Date.now() + INNER_MAX_TURNS * INNER_TURN_TIMEOUT_MS + INNER_CLOSE_TIMEOUT_MS;
+      const deadlineAt = ctx.deadlineAt ? Math.min(localBudget, ctx.deadlineAt) : localBudget;
       // No tool call anywhere else in this engine logs its own args/result content (only
       // metadata — names, ids, counts) — keep that convention here too, since `instruction`
       // can echo text the model pulled from a document, call transcript, or OCR result.

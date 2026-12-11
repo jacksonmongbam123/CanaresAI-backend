@@ -19,8 +19,17 @@ import { getTool, validateToolCall } from './registry.js';
 import { checkFinalAnswerGrounded, normalizeVerifyResult } from './verifier.js';
 import { findDuplicateStep } from './dedup.js';
 import { specialistForTool } from './specialists.js';
+import { withTimeout } from '../../utils/async.js';
 
 const MAX_GROUNDING_CORRECTIONS = 1;
+// A single tool call (direct or via delegate.*) is never allowed to run longer than
+// this, even when the run's overall time budget has plenty left — without this a slow
+// RAG/OCR call could silently run for minutes with nothing in the loop above it ever
+// noticing until the NEXT turn starts (the deadline was only ever checked between
+// turns, never around the call itself). Separately, it is also capped by whatever is
+// actually left of the run's own deadline, so it can't make a near-exhausted run
+// overshoot either.
+const TOOL_CALL_TIMEOUT_MS = 60_000;
 
 function hashArgs(args) {
   return crypto.createHash('sha256').update(JSON.stringify(args ?? {})).digest('hex');
@@ -140,7 +149,7 @@ function computeSpecialistCallCounts(steps) {
  * throws — a tool failure is recorded on the step and fed back to the model as data,
  * not raised to the caller, so one bad call does not crash the run.
  */
-async function executeStep({ run, index, tool, args, requestId, specialistId }) {
+async function executeStep({ run, index, tool, args, requestId, specialistId, deadlineAt }) {
   const stepKey = `${run._id}:${index}`;
   const argsHash = hashArgs(args);
   let step = await AgentStepRepository.create({
@@ -157,10 +166,13 @@ async function executeStep({ run, index, tool, args, requestId, specialistId }) 
     status: 'running',
   });
 
-  const ctx = { userId: String(run.userId), runId: String(run._id), requestId, stepIndex: index };
+  const ctx = { userId: String(run.userId), runId: String(run._id), requestId, stepIndex: index, deadlineAt };
   const start = Date.now();
   try {
-    const result = await tool.handler(ctx, args);
+    const callBudget = deadlineAt
+      ? Math.min(TOOL_CALL_TIMEOUT_MS, Math.max(1000, deadlineAt - Date.now()))
+      : TOOL_CALL_TIMEOUT_MS;
+    const result = await withTimeout(tool.handler(ctx, args), callBudget, `Tool "${tool.name}" took too long and was abandoned.`);
     const verdict = await normalizeVerifyResult(tool, ctx, args, result);
     const status = verdict.ok ? 'succeeded' : 'failed_verification';
     step = await AgentStepRepository.updateOne(
@@ -566,7 +578,7 @@ export async function processRun(runId) {
         return; // end the job here; a decision resumes it via a new job
       }
 
-      const executed = await executeStep({ run, index, tool, args, requestId: run.requestId, specialistId });
+      const executed = await executeStep({ run, index, tool, args, requestId: run.requestId, specialistId, deadlineAt });
       steps = [...steps, executed];
       if (specialistId) specialistCallCounts[specialistId] = (specialistCallCounts[specialistId] || 0) + 1;
       if (executed.status === 'succeeded' && tool.risk === 'write') writeCount += 1;
