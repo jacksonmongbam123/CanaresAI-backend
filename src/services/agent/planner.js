@@ -1,6 +1,7 @@
 import { Type } from '@google/genai';
 import { aiGateway } from '../ai/ai.gateway.js';
 import { logger } from '../../utils/logger.js';
+import { SPECIALIST_IDS } from './registry.js';
 
 const planSchema = {
   type: Type.OBJECT,
@@ -16,10 +17,16 @@ const planSchema = {
           riskHint: { type: Type.STRING, enum: ['read', 'write', 'sensitive'], description: 'Best guess at this step\'s risk tier.' },
           specialist: {
             type: Type.STRING,
-            enum: ['calendar', 'documents', 'reminders', 'communication'],
+            // Sourced from the registry (registry.js), not hardcoded, after a hardcoded
+            // copy of this same list elsewhere (agent.model.js's specialistId enum)
+            // caused "AgentStep validation failed: specialistId: `web` is not a valid
+            // enum value" the moment the 'web' specialist's first real run tried to
+            // record a step against it -- two independent copies of one list silently
+            // drifted the moment a new specialist was added. One list, everywhere.
+            enum: SPECIALIST_IDS,
             description:
               'Which specialist agent owns this step: Calendar (availability/events), Documents (documents/notes/OCR), ' +
-              'Reminders, or Communication (calls, notifying the user). Omit if no specialist clearly applies.',
+              'Reminders, Communication (calls, notifying the user), or Web (public web search). Omit if no specialist clearly applies.',
           },
         },
         required: ['description'],

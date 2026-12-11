@@ -1,4 +1,5 @@
 import mongoose, { Schema } from 'mongoose';
+import { SPECIALIST_IDS } from '../../../services/agent/registry.js';
 
 /**
  * Six collections for the agent engine. Every one carries userId and is
@@ -102,7 +103,11 @@ const agentStepSchema = new Schema(
     // Task 5 (multi-agent coordination): which specialist agent this tool call was
     // attributed to, derived deterministically from the tool's own registry entry —
     // never from the model's own say-so. Null for steps with no tool (plan/final).
-    specialistId: { type: String, enum: ['calendar', 'documents', 'reminders', 'communication'], default: null },
+    // enum sourced from SPECIALIST_IDS rather than hardcoded here -- a hardcoded copy
+    // of this list previously went stale the moment a new specialist ('web') was
+    // added, causing every one of its runs to fail with "AgentStep validation failed:
+    // specialistId: `web` is not a valid enum value" as soon as a step tried to save.
+    specialistId: { type: String, enum: SPECIALIST_IDS, default: null },
     // Set when this step's result was reused from an earlier identical (tool, args)
     // call in the same run rather than re-executed — see dedup.js.
     dedupedFrom: { type: Schema.Types.ObjectId, ref: 'AgentStep', default: null },
@@ -147,7 +152,7 @@ const agentApprovalSchema = new Schema(
     // Task 5: which specialist this sensitive/write action belongs to, so the person
     // deciding sees who (not just what) is asking — same deterministic source as the
     // step's own specialistId.
-    specialistId: { type: String, enum: ['calendar', 'documents', 'reminders', 'communication'], default: null },
+    specialistId: { type: String, enum: SPECIALIST_IDS, default: null },
     summary: { type: String, default: '' },
     risk: { type: String, enum: ['read', 'write', 'sensitive'], required: true },
     // User-edited arguments, set only if the user changed them before approving (section

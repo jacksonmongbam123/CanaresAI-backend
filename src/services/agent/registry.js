@@ -89,7 +89,7 @@ function assertNoUserIdArg(name, zodArgsSchema) {
  *   handler's own successful return already is the verification.
  * @param {(result) => string} [def.summarize] - short string for the step log and the
  *   model's next turn; must never include args verbatim, only the outcome.
- * @param {'calendar'|'documents'|'reminders'|'communication'} [def.specialist] - which
+ * @param {'calendar'|'documents'|'reminders'|'communication'|'web'} [def.specialist] - which
  *   specialist agent (Task 5) owns this tool. Every built-in tool declares one; it is
  *   optional in the schema only so a future one-off tool isn't forced into a bucket it
  *   doesn't fit. Used for delegation routing, per-specialist execution caps, and
