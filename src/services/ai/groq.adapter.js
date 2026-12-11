@@ -140,11 +140,48 @@ function toOpenAiMessages({ contents, systemInstruction }) {
   return messages;
 }
 
+/**
+ * registry.js's zodToGeminiParameters() produces Gemini's own Schema shape —
+ * `type` values are the @google/genai Type enum ("OBJECT", "STRING", ...),
+ * which Gemini accepts natively but which is not valid JSON Schema (the spec
+ * requires lowercase: "object", "string", ...). Groq validates tool
+ * parameters strictly against the real JSON Schema 2020-12 metaschema, so
+ * passing Gemini's shape through unconverted makes every tool call fail with
+ * "invalid JSON schema for tool ...". This walks the same tree and lowercases
+ * every `type`, recursively through properties/items.
+ */
+const GEMINI_TYPE_TO_JSON_SCHEMA = {
+  OBJECT: 'object',
+  STRING: 'string',
+  NUMBER: 'number',
+  INTEGER: 'integer',
+  BOOLEAN: 'boolean',
+  ARRAY: 'array',
+  NULL: 'null',
+};
+
+function toStandardJsonSchema(node) {
+  if (!node || typeof node !== 'object') return node;
+  const out = {};
+  if (node.type) out.type = GEMINI_TYPE_TO_JSON_SCHEMA[node.type] ?? String(node.type).toLowerCase();
+  if (node.description) out.description = node.description;
+  if (Array.isArray(node.enum)) out.enum = node.enum;
+  if (node.properties) {
+    out.properties = {};
+    for (const [key, value] of Object.entries(node.properties)) {
+      out.properties[key] = toStandardJsonSchema(value);
+    }
+  }
+  if (Array.isArray(node.required)) out.required = node.required;
+  if (node.items) out.items = toStandardJsonSchema(node.items);
+  return out;
+}
+
 function toOpenAiTools(tools) {
   if (!tools?.length) return undefined;
   return tools.map((t) => ({
     type: 'function',
-    function: { name: t.name, description: t.description, parameters: t.parameters },
+    function: { name: t.name, description: t.description, parameters: toStandardJsonSchema(t.parameters) },
   }));
 }
 
