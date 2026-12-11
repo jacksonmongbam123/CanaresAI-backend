@@ -33,6 +33,22 @@ function getGroqApiKey() {
   return apiKey;
 }
 
+/**
+ * Groq's free tier is token-per-minute limited, not request-rate limited, so
+ * a 429 names exactly how long the caller must wait before the TPM window
+ * clears -- e.g. "Please try again in 8.25s" -- and that can be well past
+ * gemini.adapter.js's generic exponential backoff (max ~2.4s across 3
+ * attempts), which just re-hits the same still-full window every time and
+ * burns all retries without ever succeeding. Honor Groq's own number when it
+ * gives one; fall back to the generic backoff for errors that don't.
+ */
+function groqRetryAfterMs(err) {
+  const match = /try again in\s*([\d.]+)\s*s/i.exec(String(err?.message ?? ''));
+  if (!match) return null;
+  const seconds = Number(match[1]);
+  return Number.isFinite(seconds) ? Math.ceil(seconds * 1000) + 250 : null;
+}
+
 async function withRetry(operation, fn) {
   let lastErr;
   for (let attempt = 1; attempt <= RETRY_ATTEMPTS; attempt += 1) {
@@ -41,7 +57,7 @@ async function withRetry(operation, fn) {
     } catch (err) {
       lastErr = err;
       if (attempt === RETRY_ATTEMPTS || !isRetryableAiError(err)) throw err;
-      const wait = retryDelayMs(attempt);
+      const wait = groqRetryAfterMs(err) ?? retryDelayMs(attempt);
       logger.warn('Groq call failed, retrying', {
         operation,
         attempt,
