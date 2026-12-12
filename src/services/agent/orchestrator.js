@@ -396,10 +396,20 @@ export async function processRun(runId) {
         { userId: String(run.userId), runId: String(run._id), operation: 'agent.turn', timeoutMs: Math.min(remainingMs, 30_000) }
       );
     } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      // This used to only be stored on the AgentRun document (readable via
+      // scripts/inspect-last-run.js or the Task history screen) and never
+      // printed to the process logs — invisible to anyone without shell
+      // access to the DB. Log it too so it shows up in Render's log stream.
+      logger.error('Agent turn failed with a model error', {
+        runId: String(run._id),
+        userId: String(run.userId),
+        error: errorMessage,
+      });
       await finalizeRun(run, {
         status: 'failed',
         terminationReason: 'model_error',
-        error: err instanceof Error ? err.message : String(err),
+        error: errorMessage,
         tokensUsed,
       });
       return;
