@@ -13,7 +13,6 @@ import {
   computeNextOccurrenceDate,
 } from '../src/modules/reminders/services/reminders.service.js';
 import { enqueueJob, registerInProcessHandler } from '../src/queues/producers/job.producer.js';
-import { agentController } from '../src/modules/agent/controllers/agent.controller.js';
 import { telephonyAdapter } from '../src/services/telephony/telephony.adapter.js';
 import { ttsAudioService } from '../src/services/telephony/ttsAudio.service.js';
 import { trustOperators } from '../src/utils/store.js';
@@ -221,72 +220,5 @@ describe('telephony adapter', () => {
     assert.equal(telephonyAdapter.verifyTwilioSignature({ url, payload, signatureHeader: good }), true);
     assert.equal(telephonyAdapter.verifyTwilioSignature({ url, payload, signatureHeader: 'wrong' }), false);
     assert.equal(telephonyAdapter.verifyTwilioSignature({ url, payload, signatureHeader: undefined }), false);
-  });
-});
-
-describe('agent chat speech endpoint', () => {
-  function fakeRes() {
-    const out = {};
-    const res = {
-      type(contentType) {
-        out.contentType = contentType;
-        return this;
-      },
-      status(code) {
-        out.status = code;
-        return this;
-      },
-      send(body) {
-        out.body = body;
-      },
-      json(body) {
-        out.body = body;
-      },
-    };
-    return { res, out };
-  }
-
-  it('returns an mp3 buffer for the in-app chat to play', async () => {
-    const originalApiKey = env.ELEVENLABS_API_KEY;
-    const originalFetch = globalThis.fetch;
-    env.ELEVENLABS_API_KEY = 'test-key';
-    const fakeMp3 = Buffer.from('fake-mp3-bytes');
-    globalThis.fetch = async () => ({
-      ok: true,
-      arrayBuffer: async () => fakeMp3.buffer.slice(fakeMp3.byteOffset, fakeMp3.byteOffset + fakeMp3.byteLength),
-    });
-    try {
-      const { res, out } = fakeRes();
-      let nextErr = 'not called';
-      await agentController.synthesizeSpeech({ body: { text: 'hello there' } }, res, (err) => {
-        nextErr = err;
-      });
-      assert.equal(nextErr, 'not called', `next() should not be called on success, got: ${nextErr}`);
-      assert.equal(out.contentType, 'audio/mpeg');
-      assert.equal(out.status, 200);
-      assert.ok(Buffer.isBuffer(out.body) && out.body.equals(fakeMp3));
-    } finally {
-      env.ELEVENLABS_API_KEY = originalApiKey;
-      globalThis.fetch = originalFetch;
-    }
-  });
-
-  it('passes the error to next() instead of throwing when ElevenLabs is not configured', async () => {
-    const originalEnvKey = env.ELEVENLABS_API_KEY;
-    const originalProcessKey = process.env.ELEVENLABS_API_KEY;
-    env.ELEVENLABS_API_KEY = '';
-    delete process.env.ELEVENLABS_API_KEY;
-    try {
-      const { res } = fakeRes();
-      let caught = null;
-      await agentController.synthesizeSpeech({ body: { text: 'hello there' } }, res, (err) => {
-        caught = err;
-      });
-      assert.ok(caught, 'expected an error to be passed to next()');
-      assert.equal(caught.statusCode, 503);
-    } finally {
-      env.ELEVENLABS_API_KEY = originalEnvKey;
-      if (originalProcessKey !== undefined) process.env.ELEVENLABS_API_KEY = originalProcessKey;
-    }
   });
 });

@@ -9,7 +9,6 @@ import {
   idParamSchema,
   listRunsQuerySchema,
   renameThreadSchema,
-  speechSchema,
 } from './validators/agent.validator.js';
 
 const router = Router();
@@ -17,8 +16,6 @@ const router = Router();
 router.use(authenticate);
 
 router.get('/tools', agentController.listTools);
-
-router.post('/speech', validate({ body: speechSchema }), agentController.synthesizeSpeech);
 
 router.post('/runs', validate({ body: createRunSchema }), agentController.createRun);
 router.get('/runs', validate({ query: listRunsQuerySchema }), agentController.listRuns);
