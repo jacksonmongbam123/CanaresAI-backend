@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { describe, it, mock } from 'node:test';
 import mongoose from 'mongoose';
-import { env } from '../config/env.js';
 import { errorHandler } from '../src/middleware/errorHandler.js';
 import { CallSummaryModel, CallTranscriptModel } from '../src/modules/calls/models/calls.model.js';
 import { DocumentModel } from '../src/modules/documents/models/document.model.js';
@@ -14,7 +13,6 @@ import {
 } from '../src/modules/reminders/services/reminders.service.js';
 import { enqueueJob, registerInProcessHandler } from '../src/queues/producers/job.producer.js';
 import { telephonyAdapter } from '../src/services/telephony/telephony.adapter.js';
-import { ttsAudioService } from '../src/services/telephony/ttsAudio.service.js';
 import { trustOperators } from '../src/utils/store.js';
 
 describe('reminder recurrence', () => {
@@ -135,14 +133,14 @@ describe('telephony adapter', () => {
     assert.equal(telephonyAdapter.isAllowedRecordingUrl('not a url'), false);
   });
 
-  it('escapes text placed into TwiML', async () => {
-    const xml = await telephonyAdapter.buildVoiceGreetingTwiml('Tom & "Jerry" <b>', true, 'https://x.example/cb?a=1&b=2');
+  it('escapes text placed into TwiML', () => {
+    const xml = telephonyAdapter.buildVoiceGreetingTwiml('Tom & "Jerry" <b>', true, 'https://x.example/cb?a=1&b=2');
     assert.ok(xml.includes('Tom &amp; &quot;Jerry&quot; &lt;b&gt;'));
     assert.ok(xml.includes('recordingStatusCallback="https://x.example/cb?a=1&amp;b=2"'));
   });
 
-  it('builds a speech Gather with a no-input escape hatch', async () => {
-    const xml = await telephonyAdapter.buildGatherTwiml({
+  it('builds a speech Gather with a no-input escape hatch', () => {
+    const xml = telephonyAdapter.buildGatherTwiml({
       prompt: 'Tom & "Jerry" <b>',
       actionUrl: 'https://x.example/gather?a=1&b=2',
       noInputUrl: 'https://x.example/gather?noinput=1',
@@ -155,59 +153,15 @@ describe('telephony adapter', () => {
     assert.ok(xml.includes('<Redirect method="POST">https://x.example/gather?noinput=1</Redirect>'));
   });
 
-  it('never emits the retired alice voice', async () => {
+  it('never emits the retired alice voice', () => {
     const all = [
-      await telephonyAdapter.buildGatherTwiml({ prompt: 'hi', actionUrl: 'https://x.example/g' }),
-      await telephonyAdapter.buildSayAndHangupTwiml('bye'),
-      await telephonyAdapter.buildVoiceGreetingTwiml('hello', false),
-      await telephonyAdapter.buildVoicemailFallbackTwiml('leave a message', 'https://x.example/rec'),
+      telephonyAdapter.buildGatherTwiml({ prompt: 'hi', actionUrl: 'https://x.example/g' }),
+      telephonyAdapter.buildSayAndHangupTwiml('bye'),
+      telephonyAdapter.buildVoiceGreetingTwiml('hello', false),
+      telephonyAdapter.buildVoicemailFallbackTwiml('leave a message', 'https://x.example/rec'),
     ].join('\n');
     assert.equal(/voice="alice"/.test(all), false, 'alice was retired in 2023 and remaps silently');
     assert.ok(all.includes('voice="Polly.Aditi"'), 'the voice is named outright');
-  });
-
-  it('plays an ElevenLabs clip instead of <Say> when a baseUrl is given and ElevenLabs is configured', async () => {
-    const originalHasElevenlabs = env.HAS_ELEVENLABS;
-    const originalApiKey = env.ELEVENLABS_API_KEY;
-    const originalFetch = globalThis.fetch;
-    env.HAS_ELEVENLABS = true;
-    env.ELEVENLABS_API_KEY = 'test-key';
-    const fakeMp3 = Buffer.from('fake-mp3-bytes');
-    globalThis.fetch = async () => ({
-      ok: true,
-      arrayBuffer: async () => fakeMp3.buffer.slice(fakeMp3.byteOffset, fakeMp3.byteOffset + fakeMp3.byteLength),
-    });
-    try {
-      const xml = await telephonyAdapter.buildSayAndHangupTwiml('hello there', 'https://backend.example');
-      assert.ok(!xml.includes('<Say'), 'should not fall back to <Say> when ElevenLabs succeeds');
-      const match = xml.match(/<Play>https:\/\/backend\.example\/api\/v1\/webhooks\/telephony\/audio\/([\w-]+)\.mp3<\/Play>/);
-      assert.ok(match, `expected a <Play> tag with a clip token, got: ${xml}`);
-      const clip = ttsAudioService.takeClip(match[1]);
-      assert.ok(Buffer.isBuffer(clip) && clip.equals(fakeMp3), 'the synthesized clip must be fetchable by its token');
-      assert.equal(ttsAudioService.takeClip(match[1]), null, 'a clip is served once, then discarded');
-    } finally {
-      env.HAS_ELEVENLABS = originalHasElevenlabs;
-      env.ELEVENLABS_API_KEY = originalApiKey;
-      globalThis.fetch = originalFetch;
-    }
-  });
-
-  it('falls back to <Say> when ElevenLabs is configured but synthesis fails', async () => {
-    const originalHasElevenlabs = env.HAS_ELEVENLABS;
-    const originalApiKey = env.ELEVENLABS_API_KEY;
-    const originalFetch = globalThis.fetch;
-    env.HAS_ELEVENLABS = true;
-    env.ELEVENLABS_API_KEY = 'test-key';
-    globalThis.fetch = async () => ({ ok: false, status: 500, text: async () => 'boom' });
-    try {
-      const xml = await telephonyAdapter.buildSayAndHangupTwiml('hello there', 'https://backend.example');
-      assert.ok(xml.includes('<Say'), 'a failed synthesis must never drop the call — fall back to <Say>');
-      assert.ok(xml.includes('hello there'));
-    } finally {
-      env.HAS_ELEVENLABS = originalHasElevenlabs;
-      env.ELEVENLABS_API_KEY = originalApiKey;
-      globalThis.fetch = originalFetch;
-    }
   });
 
   it('verifies a Twilio signature', () => {

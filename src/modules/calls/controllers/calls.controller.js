@@ -1,5 +1,4 @@
 import { sendSuccess } from '../../../utils/response.js';
-import { ttsAudioService } from '../../../services/telephony/ttsAudio.service.js';
 import { callsService } from '../services/calls.service.js';
 
 export const callsController = {
@@ -157,21 +156,5 @@ export const callsController = {
     } catch (err) {
       next(err);
     }
-  },
-
-  /**
-   * Public (unauthenticated) one-shot fetch for an ElevenLabs-synthesized call
-   * clip — Twilio's <Play> verb fetches this URL directly with no auth headers
-   * of ours, and the token itself (a random UUID, served once then discarded;
-   * see ttsAudio.service.js) is what keeps this from being guessable/enumerable.
-   */
-  webhookTtsAudio(req, res) {
-    const token = String(req.params.token || '').replace(/\.mp3$/i, '');
-    const buffer = ttsAudioService.takeClip(token);
-    if (!buffer) {
-      res.status(404).end();
-      return;
-    }
-    res.type('audio/mpeg').status(200).send(buffer);
   },
 };

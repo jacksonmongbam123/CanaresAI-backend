@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import { env } from '../../../config/env.js';
-import { ttsAudioService } from './ttsAudio.service.js';
 import { timingSafeEqualHex } from '../../utils/crypto.js';
 
 function escapeXml(value) {
@@ -15,26 +14,8 @@ function escapeXml(value) {
 const VOICE = env.TELEPHONY_VOICE || 'Polly.Aditi';
 const LANGUAGE = env.TELEPHONY_LANGUAGE || 'en-IN';
 
-/**
- * Every spoken line goes through here. When ElevenLabs is configured
- * (ELEVENLABS_API_KEY set), the line is synthesized with the configured
- * ElevenLabs voice and played back via <Play> — Twilio's <Say> only speaks
- * its own built-in Polly/Google voices, it has no way to use an arbitrary
- * ElevenLabs voice directly. If ElevenLabs isn't configured, or a synthesis
- * call fails, this falls back to Twilio's own <Say> with TELEPHONY_VOICE so
- * a call is never dropped over a TTS provider hiccup.
- *
- * `baseUrl` must be the public origin Twilio can reach (the same host that
- * received this webhook) — it's how the synthesized clip gets served back
- * to Twilio's <Play> fetch. See ttsAudio.service.js.
- */
-async function speakTag(text, { voice = VOICE, language = LANGUAGE, baseUrl } = {}) {
-  if (baseUrl) {
-    const playUrl = await ttsAudioService.getPlayableUrl(text, baseUrl);
-    if (playUrl) {
-      return `<Play>${escapeXml(playUrl)}</Play>`;
-    }
-  }
+/** Every spoken line goes through here so the whole call keeps one voice. */
+function sayTag(text, { voice = VOICE, language = LANGUAGE } = {}) {
   return `<Say voice="${escapeXml(voice)}" language="${escapeXml(language)}">${escapeXml(text)}</Say>`;
 }
 
@@ -67,8 +48,8 @@ export const telephonyAdapter = {
    * `recordingCallbackUrl` tells Twilio where to report the finished recording so it can be
    * transcribed and summarised; without it no transcript is ever produced for a real call.
    */
-  async buildVoiceGreetingTwiml(greetingText, recordingEnabled, recordingCallbackUrl, baseUrl) {
-    const say = await speakTag(greetingText, { baseUrl });
+  buildVoiceGreetingTwiml(greetingText, recordingEnabled, recordingCallbackUrl) {
+    const say = sayTag(greetingText);
     if (!recordingEnabled) {
       return twiml(say, '<Pause length="1" />');
     }
@@ -87,8 +68,8 @@ export const telephonyAdapter = {
    * it the call would simply go silent and hang up. The redirect re-enters our own
    * handler with noinput incremented, which is how re-prompting works.
    */
-  async buildGatherTwiml({ prompt, actionUrl, noInputUrl, language = LANGUAGE, voice = VOICE, timeoutSeconds = 5, baseUrl }) {
-    const say = prompt ? await speakTag(prompt, { voice, language, baseUrl }) : '';
+  buildGatherTwiml({ prompt, actionUrl, noInputUrl, language = LANGUAGE, voice = VOICE, timeoutSeconds = 5 }) {
+    const say = prompt ? sayTag(prompt, { voice, language }) : '';
     const gather = [
       `<Gather input="speech" action="${escapeXml(actionUrl)}" method="POST"`,
       ` speechTimeout="auto" speechModel="phone_call" timeout="${Number(timeoutSeconds)}"`,
@@ -110,19 +91,19 @@ export const telephonyAdapter = {
    * than dropping the caller, fall back to taking a recorded message, which the
    * existing recording -> transcription -> summary pipeline already handles.
    */
-  async buildVoicemailFallbackTwiml(text, recordingCallbackUrl, { language = LANGUAGE, voice = VOICE, baseUrl } = {}) {
+  buildVoicemailFallbackTwiml(text, recordingCallbackUrl, language = LANGUAGE, voice = VOICE) {
     const callback = recordingCallbackUrl
       ? ` recordingStatusCallback="${escapeXml(recordingCallbackUrl)}" recordingStatusCallbackEvent="completed"`
       : '';
     return twiml(
-      await speakTag(text, { voice, language, baseUrl }),
+      sayTag(text, { voice, language }),
       `<Record maxLength="120" playBeep="true" transcribe="false"${callback} />`,
       '<Hangup />'
     );
   },
 
-  async buildSayAndHangupTwiml(text, baseUrl) {
-    return twiml(await speakTag(text, { baseUrl }), '<Hangup />');
+  buildSayAndHangupTwiml(text) {
+    return twiml(sayTag(text), '<Hangup />');
   },
 
   buildForwardTwiml(number) {
