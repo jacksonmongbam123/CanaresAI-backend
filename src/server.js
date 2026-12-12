@@ -3,12 +3,27 @@ import { connectDatabase, disconnectDatabase } from '../config/database.js';
 import { env } from '../config/env.js';
 import { connectRedis, disconnectRedis } from '../config/redis.js';
 import { createBackendApp } from './app.js';
+import { repairNullWhatsappPhones } from './modules/whatsapp/services/whatsapp-link.service.js';
 import { initSocketServer } from './sockets/index.js';
 import { logger } from './utils/logger.js';
 import { startWorkers, stopWorkers } from './workers/worker-manager.js';
 
 async function bootstrap() {
   await connectDatabase();
+
+  // Self-heals WhatsappLink documents stuck with an explicit `phone: null`
+  // from before the sparse-index fix (see whatsapp-link.service.js) — this
+  // is what used to make "Unlink this number" fail with "A record with the
+  // same unique value already exists." Never fatal: a failure here must not
+  // crash the whole backend.
+  try {
+    await repairNullWhatsappPhones();
+  } catch (err) {
+    logger.error('Failed to repair WhatsappLink null-phone documents on startup', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+
   await connectRedis();
 
   const app = createBackendApp();

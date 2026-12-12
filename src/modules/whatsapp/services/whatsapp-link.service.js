@@ -28,6 +28,21 @@ function generateCode() {
  * claimed WhatsApp number by replying to a code sent to that number FROM
  * Meta's API — never the reverse. See confirmLinkByCode.
  */
+/**
+ * One-time-per-boot self-heal for documents written before the sparse-index
+ * fix above: any WhatsappLink with `phone` explicitly null gets it $unset,
+ * so the sparse unique index skips it again. $unset on an already-absent
+ * field is a harmless no-op, so this is safe to run unconditionally on
+ * every startup — no manual shell access or script run required.
+ */
+export async function repairNullWhatsappPhones() {
+  const count = await WhatsappLinkRepository.updateMany({ phone: null }, { $unset: { phone: '' } });
+  if (count > 0) {
+    logger.info('Repaired WhatsappLink documents with an explicit null phone field', { count });
+  }
+  return count;
+}
+
 export const whatsappLinkService = {
   /** The caller's own link, if any — used by GET /whatsapp/link/status and the bridge. */
   async getForUser(userId) {
