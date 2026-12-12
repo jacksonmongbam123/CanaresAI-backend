@@ -200,8 +200,10 @@ export const callsService = {
       provider: 'twilio',
       externalEventId: eventKey,
     });
+    const baseUrl = new URL(params.url).origin;
+
     if (existingWebhook) {
-      return { deduplicated: true, twiml: telephonyAdapter.buildVoiceGreetingTwiml('Thank you.', false) };
+      return { deduplicated: true, twiml: await telephonyAdapter.buildVoiceGreetingTwiml('Thank you.', false, undefined, baseUrl) };
     }
 
     await WebhookEventRepository.create({
@@ -220,9 +222,11 @@ export const callsService = {
     if (!matchedSettings) {
       return {
         deduplicated: false,
-        twiml: telephonyAdapter.buildVoiceGreetingTwiml(
+        twiml: await telephonyAdapter.buildVoiceGreetingTwiml(
           'The number you dialed is not currently configured for Smart Assistant.',
-          false
+          false,
+          undefined,
+          baseUrl
         ),
       };
     }
@@ -242,8 +246,9 @@ export const callsService = {
         deduplicated: false,
         twiml: matchedSettings.fallbackNumber
           ? telephonyAdapter.buildForwardTwiml(matchedSettings.fallbackNumber)
-          : telephonyAdapter.buildSayAndHangupTwiml(
-              'The person you are calling is not available right now. Please try again later.'
+          : await telephonyAdapter.buildSayAndHangupTwiml(
+              'The person you are calling is not available right now. Please try again later.',
+              baseUrl
             ),
       };
     }
@@ -271,16 +276,17 @@ export const callsService = {
     if (matchedSettings.conversationMode !== false) {
       return {
         deduplicated: false,
-        twiml: callConversationService.buildOpeningTwiml(matchedSettings, params.url),
+        twiml: await callConversationService.buildOpeningTwiml(matchedSettings, params.url),
       };
     }
 
     return {
       deduplicated: false,
-      twiml: telephonyAdapter.buildVoiceGreetingTwiml(
+      twiml: await telephonyAdapter.buildVoiceGreetingTwiml(
         matchedSettings.greetingMessage,
         matchedSettings.recordingConsentRequired,
-        webhookUrl(params.url, 'recording')
+        webhookUrl(params.url, 'recording'),
+        baseUrl
       ),
     };
   },

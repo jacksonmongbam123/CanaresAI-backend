@@ -83,6 +83,12 @@ const envSchema = z.object({
   // paid Polly voice. Naming the voice keeps that choice (and its cost) explicit.
   TELEPHONY_VOICE: z.string().trim().default('Polly.Aditi'),
   TELEPHONY_LANGUAGE: z.string().trim().default('en-IN'),
+  // When set, phone-call speech is synthesized with this ElevenLabs voice instead of
+  // Twilio's built-in Polly voice (TELEPHONY_VOICE above, which stays as the automatic
+  // fallback whenever ElevenLabs is unset or a synthesis call fails).
+  ELEVENLABS_API_KEY: optionalString,
+  ELEVENLABS_VOICE_ID: z.string().trim().default('sEvGe9OwdHzYMnAxOHZM'),
+  ELEVENLABS_MODEL_ID: z.string().trim().default('eleven_turbo_v2_5'),
   GOOGLE_OAUTH_CLIENT_ID: optionalString,
   GOOGLE_OAUTH_CLIENT_SECRET: optionalString,
   GOOGLE_OAUTH_REDIRECT_URI: optionalString,
@@ -153,6 +159,7 @@ export const env = {
   HAS_WHATSAPP: Boolean(raw.WHATSAPP_ACCESS_TOKEN && raw.WHATSAPP_PHONE_NUMBER_ID),
   HAS_GROQ: Boolean(raw.GROQ_API_KEY),
   HAS_TAVILY: Boolean(raw.TAVILY_API_KEY),
+  HAS_ELEVENLABS: Boolean(raw.ELEVENLABS_API_KEY),
   WHATSAPP_GRAPH_VERSION: raw.WHATSAPP_GRAPH_VERSION || 'v21.0',
   // Inbound messages are answered by the assistant unless this is 'false'.
   WHATSAPP_AUTO_REPLY: raw.WHATSAPP_AUTO_REPLY !== 'false',

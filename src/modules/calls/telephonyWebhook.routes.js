@@ -10,5 +10,6 @@ router.post('/gather', callsController.webhookGather);
 router.post('/status', callsController.webhookStatus);
 router.post('/recording', callsController.webhookRecording);
 router.post('/transcription', callsController.webhookTranscription);
+router.get('/audio/:token', callsController.webhookTtsAudio);
 
 export default router;

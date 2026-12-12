@@ -104,11 +104,12 @@ export const callConversationService = {
   },
 
   /** First turn: greet, then listen. */
-  buildOpeningTwiml(settings, requestUrl) {
+  async buildOpeningTwiml(settings, requestUrl) {
     return telephonyAdapter.buildGatherTwiml({
       prompt: settings.greetingMessage,
       actionUrl: this.gatherUrl(requestUrl, 0),
       noInputUrl: this.gatherUrl(requestUrl, 1),
+      baseUrl: new URL(requestUrl).origin,
     });
   },
 
@@ -121,23 +122,27 @@ export const callConversationService = {
     const speech = String(payload.SpeechResult || '').trim();
     const noInput = Number(new URL(url).searchParams.get('noinput') || 0);
 
+    const baseUrl = new URL(url).origin;
+
     const call = await CallRepository.findOne({ providerCallId: callSid });
     if (!call) {
       logger.warn('Telephony gather for unknown call', { callSid, requestId });
-      return telephonyAdapter.buildSayAndHangupTwiml('Sorry, this call could not be matched. Goodbye.');
+      return telephonyAdapter.buildSayAndHangupTwiml('Sorry, this call could not be matched. Goodbye.', baseUrl);
     }
 
     // Nothing heard: re-prompt a couple of times, then stop wasting the caller's time.
     if (!speech) {
       if (noInput > MAX_NO_INPUT) {
         return telephonyAdapter.buildSayAndHangupTwiml(
-          'I could not hear you. Please call again from a quieter line. Goodbye.'
+          'I could not hear you. Please call again from a quieter line. Goodbye.',
+          baseUrl
         );
       }
       return telephonyAdapter.buildGatherTwiml({
         prompt: NO_INPUT_PROMPTS[Math.min(noInput, NO_INPUT_PROMPTS.length) - 1] ?? NO_INPUT_PROMPTS[0],
         actionUrl: this.gatherUrl(url, 0),
         noInputUrl: this.gatherUrl(url, noInput + 1),
+        baseUrl,
       });
     }
 
@@ -150,7 +155,8 @@ export const callConversationService = {
     if (countCallerTurns(transcript) >= MAX_CALLER_TURNS) {
       await this.finish(call, transcript, 'turn_limit_reached', requestId);
       return telephonyAdapter.buildSayAndHangupTwiml(
-        'I have taken down everything so far and someone will call you back. Goodbye.'
+        'I have taken down everything so far and someone will call you back. Goodbye.',
+        baseUrl
       );
     }
 
@@ -166,7 +172,8 @@ export const callConversationService = {
       await this.finish(call, transcript, 'assistant_unavailable', requestId);
       return telephonyAdapter.buildVoicemailFallbackTwiml(
         FALLBACK_LINE,
-        new URL('/api/v1/webhooks/telephony/recording', url).toString()
+        new URL('/api/v1/webhooks/telephony/recording', url).toString(),
+        { baseUrl }
       );
     }
 
@@ -185,7 +192,7 @@ export const callConversationService = {
 
     if (turn.endCall) {
       await this.finish(call, transcript, turn.intent, requestId, turn);
-      return telephonyAdapter.buildSayAndHangupTwiml(reply);
+      return telephonyAdapter.buildSayAndHangupTwiml(reply, baseUrl);
     }
 
     await CallRepository.updateOne(
@@ -197,6 +204,7 @@ export const callConversationService = {
       prompt: reply,
       actionUrl: this.gatherUrl(url, 0),
       noInputUrl: this.gatherUrl(url, 1),
+      baseUrl,
     });
   },
 
