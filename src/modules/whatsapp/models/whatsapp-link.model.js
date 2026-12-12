@@ -21,7 +21,18 @@ const whatsappLinkSchema = new Schema(
     // a pending link is keyed by userId alone until the code is confirmed,
     // so two users can race to claim the same number without a conflict
     // until one of them actually proves control of it.
-    phone: { type: String, default: null, unique: true, sparse: true, index: true },
+    //
+    // Deliberately NO `default: null` here: a sparse index only skips a
+    // document that is missing this field entirely — it still indexes (and
+    // enforces uniqueness on) a document where the field is explicitly set
+    // to `null`. With a default of null, every never-linked or unlinked
+    // document got an indexed `phone: null`, so the second such document
+    // ever written threw a duplicate-key error ("A record with the same
+    // unique value already exists") from Mongo. Leaving the field truly
+    // absent (via $unset in whatsapp-link.service.js's unlink(), and by
+    // never setting it on create()) keeps the sparse index skipping these
+    // documents as intended.
+    phone: { type: String, unique: true, sparse: true, index: true },
     // The number the user claims, held here only until verified.
     pendingPhone: { type: String, default: null },
     status: { type: String, enum: ['pending', 'verified', 'revoked'], required: true, default: 'pending' },

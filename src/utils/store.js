@@ -134,6 +134,27 @@ function toSetUpdate(update) {
   return Object.keys(setFields).length ? { ...rest, $set: setFields } : rest;
 }
 
+/**
+ * Mirrors toSetUpdate's semantics for the in-memory fallback store: plain
+ * fields and `$set` fields are merged in, and `$unset` fields are deleted
+ * from the document entirely (not set to null/undefined-but-present) — the
+ * same distinction that matters for a sparse unique index on the real
+ * MongoDB side (see whatsapp-link.model.js's `phone` field).
+ */
+function applyInMemoryUpdate(doc, update) {
+  const next = { ...doc };
+  for (const [key, value] of Object.entries(update)) {
+    if (key === '$set' && value && typeof value === 'object') {
+      Object.assign(next, value);
+    } else if (key === '$unset' && value && typeof value === 'object') {
+      for (const field of Object.keys(value)) delete next[field];
+    } else if (!key.startsWith('$')) {
+      next[key] = value;
+    }
+  }
+  return next;
+}
+
 function sortItems(items, sort) {
   if (!sort) return items;
   const entries = Object.entries(sort);
@@ -239,7 +260,7 @@ export class CollectionRepository {
     if (index === -1) return null;
 
     const current = bucket[index];
-    const next = { ...current, ...update, updatedAt: new Date().toISOString() };
+    const next = { ...applyInMemoryUpdate(current, update), updatedAt: new Date().toISOString() };
     bucket[index] = next;
     persistStore();
     return structuredClone(next);
@@ -259,7 +280,7 @@ export class CollectionRepository {
     const now = new Date().toISOString();
     for (let i = 0; i < bucket.length; i++) {
       if (matchesFilter(bucket[i], filter)) {
-        bucket[i] = { ...bucket[i], ...update, updatedAt: now };
+        bucket[i] = { ...applyInMemoryUpdate(bucket[i], update), updatedAt: now };
         count++;
       }
     }

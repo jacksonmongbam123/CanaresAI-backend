@@ -123,6 +123,12 @@ describe('whatsapp agent-channel linking', () => {
     const status = await h.api('GET', '/whatsapp/link', { token: user.token });
     assert.equal(status.data.link.status, 'pending');
     assert.equal(status.data.link.phone ?? null, null);
+
+    // Regression: a never-verified link must never get a stored `phone` field at
+    // all (not even an explicit null) — see the sparse-index note on this field
+    // in whatsapp-link.model.js. A schema default of null used to put one there.
+    const raw = await WhatsappLinkRepository.findOne({ userId: user.id });
+    assert.equal('phone' in raw, false, 'a pending link must not have an explicit phone field');
   });
 
   it('refuses to link a number already verified to a different account', async () => {
@@ -187,6 +193,15 @@ describe('whatsapp agent-channel linking', () => {
 
     const after2 = await h.api('GET', '/whatsapp/link', { token: user.token });
     assert.equal(after2.data.link.phone ?? null, null);
+
+    // Regression: `phone` has a sparse unique index, which only skips documents
+    // where the field is genuinely MISSING — not ones holding an explicit null.
+    // unlink() used to write `phone: null`, so the second user ever to unlink (or
+    // ever to have a never-verified pending link) hit a MongoDB duplicate-key
+    // error, surfaced to the app as "A record with the same unique value already
+    // exists." Assert the field is actually absent after unlink, not merely null.
+    const raw = await WhatsappLinkRepository.findOne({ userId: user.id });
+    assert.equal('phone' in raw, false, 'unlink() must remove the phone field, not null it, for the sparse index');
   });
 
   it('requires authentication for link status, request, and unlink', async () => {

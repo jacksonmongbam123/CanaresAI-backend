@@ -177,9 +177,13 @@ export const whatsappLinkService = {
       { _id: link._id },
       {
         status: 'revoked',
-        phone: null,
         pendingPhone: null,
         revokedAt: new Date().toISOString(),
+        // $unset (not `phone: null`): the sparse unique index on `phone`
+        // only skips documents missing the field, not ones holding an
+        // explicit null, so a plain null here collides with any other
+        // unlinked/pending record and throws a duplicate-key error.
+        $unset: { phone: '' },
       }
     );
   },
