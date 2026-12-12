@@ -1,7 +1,25 @@
 import { sendSuccess } from '../../../utils/response.js';
 import { agentService } from '../services/agent.service.js';
+import { elevenLabsAdapter } from '../../../services/ai/elevenlabs.adapter.js';
 
 export const agentController = {
+  /**
+   * Synthesizes one chat reply with the ElevenLabs voice and returns the raw
+   * mp3 bytes — the in-app chat screen plays this directly (see
+   * src/lib/speech.ts on the frontend) instead of the browser's built-in
+   * speechSynthesis voice. No caching/token dance here, unlike the phone-call
+   * path in ttsAudio.service.js: this is a normal authenticated
+   * request/response, not a URL Twilio fetches later.
+   */
+  async synthesizeSpeech(req, res, next) {
+    try {
+      const buffer = await elevenLabsAdapter.synthesizeSpeechBuffer(req.body.text);
+      res.type('audio/mpeg').status(200).send(buffer);
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async listTools(_req, res, next) {
     try {
       sendSuccess(res, { tools: agentService.listTools() });
