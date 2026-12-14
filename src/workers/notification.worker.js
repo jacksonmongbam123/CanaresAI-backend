@@ -44,7 +44,23 @@ async function processPushDelivery(delivery) {
   ]);
 
   let sent = false;
-  if (notification && tokens.length) {
+  if (!notification) {
+    logger.warn('Push delivery skipped: notification no longer exists', {
+      deliveryId: String(delivery._id),
+      notificationId: String(delivery.notificationId),
+    });
+  } else if (!tokens.length) {
+    // The most common reason this fires silently: the device never actually
+    // registered a push token with the backend (e.g. the native app granted
+    // the OS permission but registerForPushNotifications()'s own request
+    // failed afterwards — no EAS project id, or the Expo push token mint
+    // itself errored) — see pushNotifications.ts for every reason that call
+    // can come back empty.
+    logger.warn('Push delivery skipped: no device token registered for this user', {
+      deliveryId: String(delivery._id),
+      userId: String(delivery.userId),
+    });
+  } else {
     const messages = tokens.map((t) => ({
       to: t.token,
       title: notification.title,
@@ -60,6 +76,19 @@ async function processPushDelivery(delivery) {
 
     const receipts = await expoPushAdapter.send(messages);
     sent = receipts.some((r) => r.status === 'ok');
+
+    // Surface *why* a send failed — previously only a bare `sent: false` was
+    // logged, which made a systemic failure (e.g. this EAS project missing
+    // its Android FCM credentials, so Expo's push gateway can mint tokens
+    // but can never actually hand them to FCM) indistinguishable from any
+    // other cause, for every single notification, forever.
+    const failures = receipts.filter((r) => r.status !== 'ok');
+    if (failures.length) {
+      logger.warn('Expo push send reported failures', {
+        deliveryId: String(delivery._id),
+        failures: failures.map((r) => ({ message: r.message, details: r.details })),
+      });
+    }
 
     // Expo's own signal that a token is dead (app uninstalled, device reset,
     // etc.) — stop sending to it rather than retrying it forever.
