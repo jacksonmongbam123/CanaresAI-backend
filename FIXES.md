@@ -95,9 +95,20 @@ coordination layer.
 ## Known gaps, not changed
 
 - No live two-way AI conversation on calls: the caller hears the greeting and leaves a message.
-- No payment provider, no push-notification provider, no enforcement of the AI-token or call-minute limits.
+- No enforcement of the AI-token or call-minute limits. (A push-notification provider — Expo push,
+  FCM-backed on Android — and quiet hours/per-category/sound/vibration preferences were added later;
+  see below.)
 - Account deletion frees the email and revokes sessions but keeps the user's documents and records.
-- Notification quiet hours and the in-app on/off preference are stored but not applied.
+- Notification quiet hours, the per-category (reminder/calendar/call) push toggles, and the in-app
+  on/off preference are now applied in `notification.service.js`'s `dispatch()` — each narrows only
+  the push channel, never in-app/email. Sound/vibration preferences are stored and applied to the
+  foreground alert; Android fixes a channel's background sound/vibration at creation time, which no
+  server-side preference can override.
 - With `REDIS_URL` set but no `MONGODB_URI`, run only the API process: the file store is not shared
-  with a separate worker process.
+  with a separate worker process. More generally: `npm start` already runs the workers in-process
+  (see `src/server.js`) — a separate `npm run worker` process is only needed to scale job processing
+  onto its own machine, and if one is deployed it must be given the *same* `MONGODB_URI`, `REDIS_URL`
+  and `CREDENTIALS_ENCRYPTION_KEY` as the API process (the last one especially: it decrypts what the
+  API process encrypted, e.g. stored Google OAuth tokens — a mismatched key makes those undecryptable
+  on whichever process didn't encrypt them).
 - The first account registered on an empty database becomes admin. Register yours before going public.
