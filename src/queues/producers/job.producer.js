@@ -19,16 +19,34 @@ export function registerInProcessHandler(queueName, handler) {
 export async function enqueueJob(queueName, jobName, data, options = {}) {
   const bullQueue = getQueue(queueName);
   if (bullQueue) {
-    await bullQueue.add(jobName, data, {
-      ...(options.jobId ? { jobId: toBullJobId(options.jobId) } : {}),
-      ...(options.delayMs && options.delayMs > 0 ? { delay: options.delayMs } : {}),
-      // Per-call override of the queue default (4 attempts). The agent queue passes
-      // attempts: 1 because the engine owns its own retries and a BullMQ-level replay
-      // of a step would duplicate whatever side effect it already performed.
-      ...(options.attempts ? { attempts: options.attempts } : {}),
-    });
-    logger.debug('Enqueued BullMQ job', { queueName, jobName, jobId: options.jobId, delayMs: options.delayMs });
-    return;
+    try {
+      await bullQueue.add(jobName, data, {
+        ...(options.jobId ? { jobId: toBullJobId(options.jobId) } : {}),
+        ...(options.delayMs && options.delayMs > 0 ? { delay: options.delayMs } : {}),
+        // Per-call override of the queue default (4 attempts). The agent queue passes
+        // attempts: 1 because the engine owns its own retries and a BullMQ-level replay
+        // of a step would duplicate whatever side effect it already performed.
+        ...(options.attempts ? { attempts: options.attempts } : {}),
+      });
+      logger.debug('Enqueued BullMQ job', { queueName, jobName, jobId: options.jobId, delayMs: options.delayMs });
+      return;
+    } catch (err) {
+      // Redis can be *reachable* (isRedisReady() true, getQueue() returns a queue)
+      // but still reject the command itself — e.g. a provider request-quota limit
+      // (seen in production: Upstash's "max requests limit exceeded"), an auth
+      // rotation, or a transient cluster error. Previously this threw straight out
+      // of enqueueJob with nothing catching it — for a request-path caller like
+      // document upload, that meant a single Redis hiccup surfaced as a raw 500 to
+      // the user instead of the in-process fallback below, which already exists
+      // for exactly this purpose (see "no queue" branch). Fall through to it here
+      // too, rather than only when getQueue() itself returns null.
+      logger.warn('BullMQ enqueue failed; falling back to in-process dispatch', {
+        queueName,
+        jobName,
+        jobId: options.jobId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   const handler = inProcessHandlers.get(queueName);

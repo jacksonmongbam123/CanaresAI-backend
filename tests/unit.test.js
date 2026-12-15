@@ -12,6 +12,7 @@ import {
   computeNextOccurrenceDate,
 } from '../src/modules/reminders/services/reminders.service.js';
 import { enqueueJob, registerInProcessHandler } from '../src/queues/producers/job.producer.js';
+import { __setQueueForTesting } from '../src/queues/definitions/queues.js';
 import { telephonyAdapter } from '../src/services/telephony/telephony.adapter.js';
 import { trustOperators } from '../src/utils/store.js';
 
@@ -53,6 +54,32 @@ describe('job scheduler', () => {
     } finally {
       mock.timers.reset();
     }
+  });
+
+  it('falls back to in-process dispatch when Redis is reachable but rejects the command (e.g. a provider request-quota limit)', async () => {
+    let fired = 0;
+    let receivedData = null;
+    registerInProcessHandler('unit-redis-rejects', async (data) => {
+      fired++;
+      receivedData = data;
+    });
+
+    // Simulates exactly the production failure this guards against: Redis is up
+    // (getQueue() returns a queue) but the command itself is rejected, e.g.
+    // Upstash's "ERR max requests limit exceeded" — not a connection failure,
+    // so the pre-existing "no queue" fallback alone never used to catch it.
+    __setQueueForTesting('unit-redis-rejects', {
+      add: async () => {
+        throw new Error('ERR max requests limit exceeded. Limit: 500000, Usage: 500004');
+      },
+    });
+
+    await enqueueJob('unit-redis-rejects', 'some-job', { hello: 'world' });
+    // The in-process path arms a real setTimeout(..., 0) rather than running
+    // synchronously, so give it a tick to actually fire before asserting.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(fired, 1, 'the in-process handler must still run when BullMQ.add() throws');
+    assert.deepEqual(receivedData, { hello: 'world' });
   });
 });
 
