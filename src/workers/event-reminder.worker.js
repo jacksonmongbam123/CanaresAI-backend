@@ -1,18 +1,10 @@
 import { CalendarEventRepository } from '../modules/calendar/calendar.repository.js';
 import { notificationService } from '../services/email/notification.service.js';
+import { formatClockTime } from '../utils/timezone.js';
 import { logger } from '../utils/logger.js';
 
 // How far ahead of an event's start to warn the user.
 export const EVENT_REMINDER_LEAD_MINUTES = 10;
-
-function formatStart(startAt, timezone) {
-  const date = new Date(startAt);
-  try {
-    return date.toLocaleString('en-US', { timeZone: timezone || 'UTC', hour: 'numeric', minute: '2-digit' });
-  } catch {
-    return date.toLocaleString('en-US', { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' });
-  }
-}
 
 /**
  * Polled rather than scheduled like reminders/fire-reminder: events can be
@@ -54,7 +46,7 @@ export async function checkUpcomingEventReminders(now = new Date()) {
         userId: event.userId,
         type: 'calendar',
         title: `Upcoming: ${event.title}`,
-        body: `Starts at ${formatStart(event.startAt, event.timezone)}`,
+        body: `Starts at ${formatClockTime(event.startAt, event.timezone)}`,
         idempotencyKey: `evt-upcoming:${event._id}:${event.startAt}`,
         metadata: { eventId: String(event._id) },
       });

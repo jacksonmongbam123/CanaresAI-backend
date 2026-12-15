@@ -5,8 +5,10 @@ import {
   CalendarSyncLogRepository,
 } from '../modules/calendar/calendar.repository.js';
 import { calendarAdapter } from '../services/calendar/calendar.adapter.js';
+import { notificationService } from '../services/email/notification.service.js';
 import { emitToUser } from '../sockets/events.js';
 import { decryptSensitiveText } from '../utils/crypto.js';
+import { formatClockTime } from '../utils/timezone.js';
 import { logger } from '../utils/logger.js';
 
 export async function processCalendarSyncJob(data) {
@@ -16,6 +18,11 @@ export async function processCalendarSyncJob(data) {
 
   const conn = await CalendarConnectionRepository.findOne({ _id: connectionId, userId });
   if (!conn || conn.status !== 'active') return;
+  // A brand-new connection's first sync pulls the person's entire existing
+  // calendar — every item arrives as "new" from this worker's point of view,
+  // but none of it is actually new information to them. Only once a
+  // connection has synced before does "new event" mean what it says.
+  const isFirstSync = !conn.lastSyncedAt;
 
   const syncLog = await CalendarSyncLogRepository.create({
     userId,
@@ -83,6 +90,23 @@ export async function processCalendarSyncJob(data) {
         if (existing) {
           await CalendarEventRepository.updateOne({ _id: existing._id, userId }, { status: 'cancelled' });
           pulled++;
+          // Only once per event, and only for one that was actually live —
+          // a cancellation Google redelivers on a later sync (same id,
+          // still status: cancelled) must not re-notify; the idempotency
+          // key alone would already catch that, but checking the prior
+          // status here avoids even attempting the dispatch for the common
+          // steady-state case of an already-cancelled event reappearing in
+          // an incremental sync page.
+          if (existing.status !== 'cancelled') {
+            await notificationService.dispatch({
+              userId,
+              type: 'calendar',
+              title: `Cancelled: ${existing.title}`,
+              body: `This event was cancelled on your calendar.`,
+              idempotencyKey: `evt-cancelled:${item.id}`,
+              metadata: { eventId: String(existing._id) },
+            });
+          }
         }
         continue;
       }
@@ -113,8 +137,34 @@ export async function processCalendarSyncJob(data) {
           { _id: existing._id, userId },
           { ...payload, ...(startMoved ? { reminderSentAt: null } : {}) }
         );
+        // Google's incremental sync (syncToken) only returns items that
+        // actually changed upstream, so an existing item reappearing here is
+        // a real edit, not a no-op re-list — except after an expired
+        // syncToken forces a full re-pull (see the catch above), which
+        // reappears every event whether changed or not. The idempotencyKey
+        // folds in the fields that matter (start/end/title), so a full
+        // re-pull of an unchanged event is a no-op dispatch, while a genuine
+        // reschedule or rename still gets its own notification.
+        await notificationService.dispatch({
+          userId,
+          type: 'calendar',
+          title: `Updated: ${payload.title}`,
+          body: `Now starts at ${formatClockTime(payload.startAt, payload.timezone)}.`,
+          idempotencyKey: `evt-updated:${item.id}:${payload.startAt}:${payload.endAt}:${payload.title}`,
+          metadata: { eventId: String(existing._id) },
+        });
       } else {
-        await CalendarEventRepository.create({ ...payload, reminderSentAt: null });
+        const created = await CalendarEventRepository.create({ ...payload, reminderSentAt: null });
+        if (!isFirstSync) {
+          await notificationService.dispatch({
+            userId,
+            type: 'calendar',
+            title: `New event: ${payload.title}`,
+            body: `Starts ${formatClockTime(payload.startAt, payload.timezone)}.`,
+            idempotencyKey: `evt-new:${item.id}`,
+            metadata: { eventId: String(created._id) },
+          });
+        }
       }
       pulled++;
     }
