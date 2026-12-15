@@ -8,6 +8,10 @@ const userSchema = new Schema(
     role: { type: String, enum: ['user', 'admin', 'super_admin'], default: 'user' },
     status: { type: String, enum: ['active', 'suspended', 'deleted'], default: 'active' },
     emailVerified: { type: Boolean, default: false },
+    // Set once a person signs in/up with phone OTP instead of email+password.
+    // sparse so the unique index ignores the many users who have no phone on file.
+    phoneNumber: { type: String, default: null, trim: true, index: true, unique: true, sparse: true },
+    phoneVerified: { type: Boolean, default: false },
     timezone: { type: String, default: 'UTC' },
     locale: { type: String, default: 'en-US' },
   },
@@ -41,9 +45,12 @@ const refreshTokenSchema = new Schema(
 
 const otpVerificationSchema = new Schema(
   {
-    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-    email: { type: String, required: true, lowercase: true, trim: true },
-    purpose: { type: String, enum: ['email_verification'], default: 'email_verification' },
+    // Optional for 'phone_login': that code is issued before any user record
+    // exists (first-time sign-up) or without an email on file at all.
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: false, default: null, index: true },
+    email: { type: String, required: false, default: null, lowercase: true, trim: true },
+    phoneNumber: { type: String, required: false, default: null, trim: true, index: true },
+    purpose: { type: String, enum: ['email_verification', 'phone_login'], default: 'email_verification' },
     codeHash: { type: String, required: true },
     consumedAt: { type: Date, default: null },
     expiresAt: { type: Date, required: true },

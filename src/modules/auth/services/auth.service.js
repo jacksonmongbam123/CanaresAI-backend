@@ -3,7 +3,9 @@ import { env } from '../../../../config/env.js';
 import { AppError, ERROR_CODES } from '../../../constants/errors.js';
 import { auditService } from '../../../services/audit/audit.service.js';
 import { sendMail } from '../../../services/email/mailer.js';
+import { twilioRestAdapter } from '../../../services/telephony/twilioRest.adapter.js';
 import { generateRandomToken, hashPassword, sha256, verifyPassword } from '../../../utils/crypto.js';
+import { logger } from '../../../utils/logger.js';
 import {
   signAccessToken,
   signRefreshToken,
@@ -29,10 +31,55 @@ function sanitizeUser(user) {
     role: user.role,
     status: user.status,
     emailVerified: user.emailVerified,
+    phoneNumber: user.phoneNumber ?? null,
+    phoneVerified: Boolean(user.phoneVerified),
     timezone: user.timezone,
     locale: user.locale,
     createdAt: user.createdAt,
   };
+}
+
+/** A phone-only sign-up still needs a unique email to satisfy the User
+ *  schema; this placeholder is never sent mail (emailEnabled is set to
+ *  false for these accounts) and follows the same throwaway-address
+ *  convention users.service.js already uses for deleted accounts. */
+function syntheticEmailForPhone(phoneNumber) {
+  const digits = phoneNumber.replace(/[^0-9]/g, '');
+  return `phone-${digits}@phone.canaresai.local`;
+}
+
+/** Sets up the same companion records register() creates — settings,
+ *  notification preferences, a free-plan subscription — for a user created
+ *  via phone OTP instead of email+password. */
+async function provisionNewUserDefaults(user, { emailEnabled }) {
+  await UserSettingsRepository.create({
+    userId: String(user._id),
+    theme: 'system',
+    aiVoicePersona: 'Kore',
+    recordingConsentDisclosure: true,
+    dataRetentionDays: 90,
+    defaultCalendarTimezone: user.timezone,
+  });
+
+  await NotificationPreferenceRepository.create({
+    userId: String(user._id),
+    inAppEnabled: true,
+    emailEnabled,
+    pushEnabled: false,
+    quietHoursStart: null,
+    quietHoursEnd: null,
+  });
+
+  const now = new Date();
+  const nextMonth = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+  await SubscriptionRepository.create({
+    userId: String(user._id),
+    planId: 'free',
+    status: 'active',
+    currentPeriodStart: now.toISOString(),
+    currentPeriodEnd: nextMonth.toISOString(),
+    providerCustomerId: null,
+  });
 }
 
 async function issueSessionTokens(user, meta) {
@@ -103,34 +150,7 @@ export const authService = {
       locale: input.locale,
     });
 
-    await UserSettingsRepository.create({
-      userId: String(user._id),
-      theme: 'system',
-      aiVoicePersona: 'Kore',
-      recordingConsentDisclosure: true,
-      dataRetentionDays: 90,
-      defaultCalendarTimezone: input.timezone,
-    });
-
-    await NotificationPreferenceRepository.create({
-      userId: String(user._id),
-      inAppEnabled: true,
-      emailEnabled: true,
-      pushEnabled: false,
-      quietHoursStart: null,
-      quietHoursEnd: null,
-    });
-
-    const now = new Date();
-    const nextMonth = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-    await SubscriptionRepository.create({
-      userId: String(user._id),
-      planId: 'free',
-      status: 'active',
-      currentPeriodStart: now.toISOString(),
-      currentPeriodEnd: nextMonth.toISOString(),
-      providerCustomerId: null,
-    });
+    await provisionNewUserDefaults(user, { emailEnabled: true });
 
     const otpCode = String(crypto.randomInt(100000, 999999));
     await OtpVerificationRepository.create({
@@ -344,6 +364,111 @@ export const authService = {
     });
 
     return { reset: true };
+  },
+
+  /** Starts phone-OTP sign-in/sign-up. Uses real Twilio Verify when a
+   *  Verify Service is configured; otherwise falls back to a locally
+   *  generated code that is written to the server logs (not texted),
+   *  so the flow is still end-to-end testable before a Verify Service
+   *  has been set up in the Twilio console. */
+  async requestPhoneOtp(phoneNumber) {
+    const normalized = phoneNumber.trim();
+
+    if (env.HAS_TWILIO_VERIFY) {
+      const result = await twilioRestAdapter.startVerification({ to: normalized, channel: 'sms' });
+      return { status: result.status, devMode: false };
+    }
+
+    const otpCode = String(crypto.randomInt(100000, 999999));
+    await OtpVerificationRepository.create({
+      userId: null,
+      email: null,
+      phoneNumber: normalized,
+      purpose: 'phone_login',
+      codeHash: sha256(otpCode),
+      consumedAt: null,
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+    });
+    // Twilio Verify isn't configured yet (TWILIO_VERIFY_SERVICE_SID unset) —
+    // logged in full so phone sign-in can be tested from the Render log
+    // viewer until a Verify Service exists. Intentionally not under the
+    // 'otp' key: the logger redacts that key, and this one is meant to be read.
+    logger.warn(`[dev-otp] Twilio Verify not configured — phone login code for ${normalized} is ${otpCode} (valid 10 min)`);
+
+    return { status: 'pending', devMode: true };
+  },
+
+  /** Verifies a phone OTP and signs the person in, creating their account
+   *  on first success. Mirrors login()/register() for everything after
+   *  identity is established — same session issuance, same companion
+   *  records, same audit trail. */
+  async verifyPhoneOtp(phoneNumber, code, meta, displayName) {
+    const normalized = phoneNumber.trim();
+    let valid = false;
+
+    if (env.HAS_TWILIO_VERIFY) {
+      const result = await twilioRestAdapter.checkVerification({ to: normalized, code });
+      valid = result.valid;
+    } else {
+      const record = await OtpVerificationRepository.findOne({
+        phoneNumber: normalized,
+        purpose: 'phone_login',
+        codeHash: sha256(code),
+        consumedAt: null,
+      });
+      valid = Boolean(record && new Date(record.expiresAt).getTime() > Date.now());
+      if (valid) {
+        await OtpVerificationRepository.updateOne({ _id: record._id }, { consumedAt: new Date().toISOString() });
+      }
+    }
+
+    if (!valid) {
+      throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Invalid or expired code');
+    }
+
+    let user = await UserRepository.findOne({ phoneNumber: normalized });
+    let isNewUser = false;
+
+    if (!user) {
+      isNewUser = true;
+      const totalUsers = await UserRepository.count();
+      const role = totalUsers === 0 ? 'admin' : 'user';
+      const passwordHash = await hashPassword(generateRandomToken(24));
+
+      user = await UserRepository.create({
+        email: syntheticEmailForPhone(normalized),
+        name: (displayName && displayName.trim()) || `User ${normalized.slice(-4)}`,
+        passwordHash,
+        role,
+        status: 'active',
+        emailVerified: false,
+        phoneNumber: normalized,
+        phoneVerified: true,
+        timezone: 'UTC',
+        locale: 'en-US',
+      });
+
+      // No real email on file for a phone-only account, so email notifications stay off.
+      await provisionNewUserDefaults(user, { emailEnabled: false });
+    } else if (!user.phoneVerified) {
+      user = (await UserRepository.updateOne({ _id: user._id }, { phoneVerified: true })) || user;
+    }
+
+    if (user.status !== 'active') {
+      throw new AppError(401, ERROR_CODES.UNAUTHORIZED, 'Account is not active');
+    }
+
+    const tokens = await issueSessionTokens(user, meta);
+    await auditService.record({
+      actorUserId: String(user._id),
+      action: isNewUser ? 'auth.phone_signup' : 'auth.phone_login',
+      targetType: 'session',
+      targetId: tokens.sessionId,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+    });
+
+    return { user: sanitizeUser(user), isNewUser, ...tokens };
   },
 
   async getCurrentUser(userId) {

@@ -76,6 +76,33 @@ export const authController = {
     }
   },
 
+  async phoneOtpStart(req, res, next) {
+    try {
+      const result = await authService.requestPhoneOtp(req.body.phoneNumber);
+      sendSuccess(res, result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async phoneOtpVerify(req, res, next) {
+    try {
+      const result = await authService.verifyPhoneOtp(
+        req.body.phoneNumber,
+        req.body.code,
+        {
+          userAgent: req.header('user-agent'),
+          ipAddress: req.ip,
+          requestId: req.requestId,
+        },
+        req.body.name
+      );
+      sendSuccess(res, result, result.isNewUser ? 201 : 200);
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async me(req, res, next) {
     try {
       const user = await authService.getCurrentUser(req.user.id);

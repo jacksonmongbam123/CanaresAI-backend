@@ -18,6 +18,8 @@ export const usersService = {
       role: user.role,
       status: user.status,
       emailVerified: user.emailVerified,
+      phoneNumber: user.phoneNumber ?? null,
+      phoneVerified: Boolean(user.phoneVerified),
       timezone: user.timezone,
       locale: user.locale,
       createdAt: user.createdAt,

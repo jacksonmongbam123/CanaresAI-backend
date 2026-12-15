@@ -6,6 +6,8 @@ import { authController } from './controllers/auth.controller.js';
 import {
   forgotPasswordSchema,
   loginSchema,
+  phoneOtpStartSchema,
+  phoneOtpVerifySchema,
   refreshSchema,
   registerSchema,
   resetPasswordSchema,
@@ -19,6 +21,8 @@ router.post('/login', authRateLimiter, validate({ body: loginSchema }), authCont
 router.post('/logout', authenticate, authController.logout);
 router.post('/refresh', authRateLimiter, validate({ body: refreshSchema }), authController.refresh);
 router.post('/verify-email', authRateLimiter, validate({ body: verifyEmailSchema }), authController.verifyEmail);
+router.post('/phone/start', authRateLimiter, validate({ body: phoneOtpStartSchema }), authController.phoneOtpStart);
+router.post('/phone/verify', authRateLimiter, validate({ body: phoneOtpVerifySchema }), authController.phoneOtpVerify);
 router.post('/forgot-password', authRateLimiter, validate({ body: forgotPasswordSchema }), authController.forgotPassword);
 router.post('/reset-password', authRateLimiter, validate({ body: resetPasswordSchema }), authController.resetPassword);
 router.get('/me', authenticate, authController.me);

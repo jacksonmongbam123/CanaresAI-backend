@@ -31,3 +31,15 @@ export const resetPasswordSchema = z.object({
   token: z.string().min(16),
   newPassword: z.string().min(8).max(128),
 });
+
+export const phoneOtpStartSchema = z.object({
+  phoneNumber: z.string().min(8).max(20),
+});
+
+// Twilio Verify's default code length is 6 digits but a Verify Service can be
+// configured for 4-10; our own dev-mode fallback always issues 6.
+export const phoneOtpVerifySchema = z.object({
+  phoneNumber: z.string().min(8).max(20),
+  code: z.string().min(4).max(10),
+  name: z.string().min(1).max(100).optional(),
+});
