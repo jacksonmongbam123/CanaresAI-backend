@@ -3,6 +3,7 @@ import { AppError, ERROR_CODES } from '../../../constants/errors.js';
 import { QUEUES, SOCKET_EVENTS } from '../../../constants/events.js';
 import { enqueueJob } from '../../../queues/producers/job.producer.js';
 import { telephonyAdapter } from '../../../services/telephony/telephony.adapter.js';
+import { notificationService } from '../../../services/email/notification.service.js';
 import { emitToUser } from '../../../sockets/events.js';
 import { WebhookEventRepository } from '../../admin/admin.repository.js';
 import { CallSettingsRepository } from '../../call-assistant/callAssistant.repository.js';
@@ -353,6 +354,29 @@ export const callsService = {
           { callId: String(call._id), userId: call.userId, analysisVersion: 1 },
           { jobId: `call-analysis-${String(call._id)}-v1` }
         );
+      } else if (mappedStatus === 'failed') {
+        // Nothing downstream of this status previously told the user
+        // anything — a caller going unanswered or Twilio reporting a real
+        // failure happened silently. 'busy'/'no-answer'/'canceled' means the
+        // AI assistant never got to the caller (closest equivalent this app
+        // has to a missed call, since there is no human picking up to miss
+        // it); a bare 'failed' is the provider itself reporting a real
+        // processing failure, so it gets its own distinct wording. Keyed by
+        // callSid + the raw status: a flaky webhook redelivery of the same
+        // status is a no-op (dispatch's own idempotencyKey), but the status
+        // genuinely changing (e.g. a retried call reaching 'completed'
+        // later) still gets its own notification.
+        const isRealFailure = rawStatus === 'failed';
+        await notificationService.dispatch({
+          userId: call.userId,
+          type: 'call',
+          title: isRealFailure ? 'Call could not be processed' : `Missed call (${call.callerNumber})`,
+          body: isRealFailure
+            ? `A call from ${call.callerNumber} could not be answered due to a technical issue.`
+            : `A call from ${call.callerNumber} went unanswered (${rawStatus}).`,
+          idempotencyKey: `call-status:${callSid}:${rawStatus}`,
+          metadata: { callId: String(call._id) },
+        });
       }
     }
 

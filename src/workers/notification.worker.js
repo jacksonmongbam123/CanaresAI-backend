@@ -8,6 +8,18 @@ import { sendMail } from '../services/email/mailer.js';
 import { expoPushAdapter } from '../services/push/expo-push.adapter.js';
 import { logger } from '../utils/logger.js';
 
+// Mirrors ANDROID_NOTIFICATION_CHANNELS in the frontend's src/lib/permissions.ts
+// — the id strings must match exactly on both sides. Notification.type values
+// without an explicit mapping (document, ocr) fall back to 'default', which
+// the app also creates, rather than silently landing on Android's own
+// undocumented default channel.
+const ANDROID_CHANNEL_BY_TYPE = {
+  reminder: 'reminders',
+  calendar: 'events',
+  call: 'calls',
+  system: 'important',
+};
+
 async function processEmailDelivery(delivery) {
   const [notification, user] = await Promise.all([
     NotificationRepository.findOne({ _id: String(delivery.notificationId) }),
@@ -67,6 +79,11 @@ async function processPushDelivery(delivery) {
       body: notification.body,
       sound: 'default',
       priority: 'high',
+      // Android-only — ignored by Expo on iOS. Must match one of the channel
+      // ids the app actually creates (src/lib/permissions.ts,
+      // ANDROID_NOTIFICATION_CHANNELS) or Android silently falls back to its
+      // own default channel with no custom importance/sound.
+      channelId: ANDROID_CHANNEL_BY_TYPE[notification.type] ?? 'default',
       data: {
         notificationId: String(notification._id),
         type: notification.type,
