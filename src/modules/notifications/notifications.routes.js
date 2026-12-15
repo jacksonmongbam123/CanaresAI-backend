@@ -29,5 +29,7 @@ router.delete(
   validate({ body: unregisterPushTokenSchema }),
   notificationsController.unregisterPushToken
 );
+router.get('/push-status', notificationsController.getPushStatus);
+router.post('/test-push', notificationsController.sendTestNotification);
 
 export default router;

@@ -41,6 +41,11 @@ function isWithinQuietHours(start, end, timezone) {
     : nowMinutes >= startMin || nowMinutes < endMin;
 }
 
+// Default true so an existing pushEnabled user keeps getting every
+// reminder/calendar/call push they already get today — these only narrow
+// what pushEnabled already turned on, the same way quiet hours narrows it.
+const CATEGORY_PREF_KEY = { reminder: 'reminderEnabled', calendar: 'calendarEnabled', call: 'callEnabled' };
+
 export const notificationService = {
   async dispatch(params) {
     const existing = await NotificationRepository.findOne({
@@ -72,15 +77,24 @@ export const notificationService = {
     if (prefs?.emailEnabled && isMailConfigured()) channels.push('email');
 
     if (prefs?.pushEnabled) {
+      const categoryKey = CATEGORY_PREF_KEY[params.type];
+      const categoryAllowed = categoryKey ? prefs[categoryKey] !== false : true;
+
       const user = await UserRepository.findById(params.userId);
-      const quiet = isWithinQuietHours(prefs.quietHoursStart, prefs.quietHoursEnd, user?.timezone);
-      // Quiet hours suppress push specifically — the phone shouldn't buzz at
-      // 2am — never the notification itself: it still lands in_app (and by
-      // email, above) exactly as it would any other time. This is why it's
-      // simply left out of `channels` rather than queued and then dropped:
-      // no push delivery row is ever created for it, so nothing can be
-      // mismarked "delivered" for a send that was deliberately skipped.
-      if (quiet) {
+      const quiet =
+        !params.bypassQuietHours &&
+        isWithinQuietHours(prefs.quietHoursStart, prefs.quietHoursEnd, user?.timezone);
+      // Quiet hours and the per-category toggle both suppress push
+      // specifically — the phone shouldn't buzz at 2am, or for a category
+      // someone has turned off — never the notification itself: it still
+      // lands in_app (and by email, above) exactly as it would any other
+      // time. This is why either case is simply left out of `channels`
+      // rather than queued and then dropped: no push delivery row is ever
+      // created for it, so nothing can be mismarked "delivered" for a send
+      // that was deliberately skipped.
+      if (!categoryAllowed) {
+        logger.info('Push suppressed by category preference', { userId: params.userId, type: params.type });
+      } else if (quiet) {
         logger.info('Push suppressed by quiet hours', { userId: params.userId, type: params.type });
       } else {
         channels.push('push');

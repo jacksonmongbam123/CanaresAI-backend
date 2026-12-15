@@ -55,4 +55,22 @@ export const notificationsController = {
       next(err);
     }
   },
+
+  async getPushStatus(req, res, next) {
+    try {
+      const status = await notificationsService.getPushStatus(req.user.id);
+      sendSuccess(res, status);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async sendTestNotification(req, res, next) {
+    try {
+      const result = await notificationsService.sendTestNotification(req.user.id);
+      sendSuccess(res, result, 202);
+    } catch (err) {
+      next(err);
+    }
+  },
 };

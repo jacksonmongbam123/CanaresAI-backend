@@ -36,6 +36,20 @@ const notificationPreferenceSchema = new Schema(
     inAppEnabled: { type: Boolean, default: true },
     emailEnabled: { type: Boolean, default: true },
     pushEnabled: { type: Boolean, default: false },
+    // Per-category push toggles. Default true so an existing pushEnabled
+    // user keeps getting everything they already get today — these only
+    // narrow, on request, what pushEnabled already turned on.
+    reminderEnabled: { type: Boolean, default: true },
+    calendarEnabled: { type: Boolean, default: true },
+    callEnabled: { type: Boolean, default: true },
+    // Android can't have its sound/vibration changed per-notification once a
+    // channel exists (see ANDROID_NOTIFICATION_CHANNELS) — these only govern
+    // the in-app alert shown while the app is in the foreground
+    // (NotificationAlerts.tsx's notification handler). Still worth storing
+    // and returning here rather than only in device storage, since a person
+    // may use the app on more than one device.
+    soundEnabled: { type: Boolean, default: true },
+    vibrationEnabled: { type: Boolean, default: true },
     quietHoursStart: { type: String, default: null },
     quietHoursEnd: { type: String, default: null },
   },

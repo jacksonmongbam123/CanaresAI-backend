@@ -1,6 +1,8 @@
 import { AppError, ERROR_CODES } from '../../../constants/errors.js';
+import { notificationService } from '../../../services/email/notification.service.js';
 import {
   DevicePushTokenRepository,
+  NotificationDeliveryRepository,
   NotificationPreferenceRepository,
   NotificationRepository,
 } from '../notifications.repository.js';
@@ -29,6 +31,11 @@ export const notificationsService = {
         inAppEnabled: true,
         emailEnabled: true,
         pushEnabled: false,
+        reminderEnabled: true,
+        calendarEnabled: true,
+        callEnabled: true,
+        soundEnabled: true,
+        vibrationEnabled: true,
         quietHoursStart: null,
         quietHoursEnd: null,
       });
@@ -68,5 +75,58 @@ export const notificationsService = {
 
   async unregisterPushToken(token) {
     return DevicePushTokenRepository.deleteOne({ token });
+  },
+
+  /**
+   * The settings screen needs to show four genuinely different things,
+   * never collapse them into one "push enabled" badge: whether this
+   * account has opted in (preference), whether a device is actually
+   * registered to receive pushes, and what happened the last time one was
+   * actually sent — "configured" (tokens exist) is not the same claim as
+   * "delivered" (the last attempt actually reached a device), and neither
+   * should be inferred from the OS permission alone.
+   */
+  async getPushStatus(userId) {
+    const prefs = await this.getPreferences(userId);
+    const deviceTokenCount = await DevicePushTokenRepository.count({ userId });
+    const [lastDelivery] = await NotificationDeliveryRepository.findMany(
+      { userId, channel: 'push' },
+      { sort: { createdAt: -1 }, limit: 1 }
+    );
+    return {
+      pushEnabledPreference: Boolean(prefs.pushEnabled),
+      deviceTokenCount,
+      lastPushDelivery: lastDelivery
+        ? {
+            status: lastDelivery.status,
+            createdAt: lastDelivery.createdAt,
+            deliveredAt: lastDelivery.deliveredAt,
+          }
+        : null,
+    };
+  },
+
+  /**
+   * Dispatches one real notification through the same pipeline every other
+   * notification uses (reuses notificationService.dispatch — no parallel
+   * send path) so a person can confirm end-to-end delivery on demand
+   * instead of waiting for a real reminder/event/call to find out whether
+   * push actually works for them.
+   */
+  async sendTestNotification(userId) {
+    // bypassQuietHours: a person tapping "Send test notification" wants to
+    // know whether push actually reaches this device right now, not have
+    // the diagnostic itself silently swallowed by quiet hours and mistaken
+    // for a real failure.
+    await notificationService.dispatch({
+      userId,
+      type: 'system',
+      title: 'Test notification',
+      body: 'If you can see this, notifications are working on this device.',
+      idempotencyKey: `test-push:${userId}:${Date.now()}`,
+      metadata: { test: true },
+      bypassQuietHours: true,
+    });
+    return { sent: true };
   },
 };
