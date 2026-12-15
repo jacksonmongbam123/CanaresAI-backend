@@ -5,6 +5,7 @@ import { connectRedis, disconnectRedis } from '../config/redis.js';
 import { createBackendApp } from './app.js';
 import { repairNullWhatsappPhones } from './modules/whatsapp/services/whatsapp-link.service.js';
 import { initSocketServer } from './sockets/index.js';
+import { initRelayWebSocketServer } from './sockets/relay.ws.js';
 import { logger } from './utils/logger.js';
 import { startWorkers, stopWorkers } from './workers/worker-manager.js';
 
@@ -29,6 +30,7 @@ async function bootstrap() {
   const app = createBackendApp();
   const httpServer = http.createServer(app);
   initSocketServer(httpServer);
+  initRelayWebSocketServer(httpServer);
 
   await startWorkers();
 

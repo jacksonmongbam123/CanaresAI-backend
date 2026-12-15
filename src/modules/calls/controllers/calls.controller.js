@@ -78,6 +78,15 @@ export const callsController = {
     }
   },
 
+  async placeCall(req, res, next) {
+    try {
+      const call = await callsService.placeOutboundCall(req.user.id, req.body);
+      sendSuccess(res, { call }, 201);
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async simulate(req, res, next) {
     try {
       const result = await callsService.simulateInboundCall(req.user.id, req.body, req.requestId);

@@ -114,6 +114,21 @@ export const telephonyAdapter = {
     return twiml('<Reject reason="rejected" />');
   },
 
+  /**
+   * Hands the call to Twilio's Conversation Relay: Twilio does the speech-to-text
+   * and text-to-speech itself and streams plain text turns over the WebSocket at
+   * `wsUrl` (see src/sockets/relay.ws.js), so the bridge never touches raw audio.
+   */
+  buildConversationRelayTwiml({ wsUrl, welcomeGreeting, voice = VOICE, language = LANGUAGE }) {
+    return twiml(
+      '<Connect>',
+      `  <ConversationRelay url="${escapeXml(wsUrl)}" welcomeGreeting="${escapeXml(
+        welcomeGreeting
+      )}" voice="${escapeXml(voice)}" language="${escapeXml(language)}" />`,
+      '</Connect>'
+    );
+  },
+
   /** Recording downloads are only fetched from Twilio (or localhost outside production). */
   isAllowedRecordingUrl(recordingUrl) {
     let url;

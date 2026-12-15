@@ -1,4 +1,5 @@
 import { Type } from '@google/genai';
+import { env } from '../../../../config/env.js';
 import { QUEUES } from '../../../constants/events.js';
 import { enqueueJob } from '../../../queues/producers/job.producer.js';
 import { aiGateway } from '../../../services/ai/ai.gateway.js';
@@ -112,6 +113,14 @@ export const callConversationService = {
     });
   },
 
+  /** Conversation Relay equivalent of buildOpeningTwiml — hands the call to the WS bridge. */
+  buildOpeningRelayTwiml(settings) {
+    return telephonyAdapter.buildConversationRelayTwiml({
+      wsUrl: env.TWILIO_RELAY_WS_URL,
+      welcomeGreeting: settings.greetingMessage,
+    });
+  },
+
   /**
    * One turn of the conversation. Always resolves to TwiML: a failure here must
    * never reach the caller as Twilio's own error recording.
@@ -141,6 +150,62 @@ export const callConversationService = {
       });
     }
 
+    const outcome = await this.processSpeech(call, speech, requestId, {
+      onAssistantUnavailable: () =>
+        telephonyAdapter.buildVoicemailFallbackTwiml(
+          FALLBACK_LINE,
+          new URL('/api/v1/webhooks/telephony/recording', url).toString()
+        ),
+    });
+    if (outcome.fallbackTwiml) return outcome.fallbackTwiml;
+
+    if (outcome.endCall) {
+      return telephonyAdapter.buildSayAndHangupTwiml(outcome.reply);
+    }
+    if (outcome.turnLimitReached) {
+      return telephonyAdapter.buildSayAndHangupTwiml(outcome.reply);
+    }
+
+    return telephonyAdapter.buildGatherTwiml({
+      prompt: outcome.reply,
+      actionUrl: this.gatherUrl(url, 0),
+      noInputUrl: this.gatherUrl(url, 1),
+    });
+  },
+
+  /**
+   * Conversation Relay entry point: same turn logic as handleTurn (the AI side
+   * is identical), but Twilio has already done the speech-to-text for `speech`
+   * and will do the text-to-speech on `reply` itself, so this returns plain
+   * text instead of TwiML. Used by src/sockets/relay.ws.js.
+   */
+  async relayTurn(callSid, speech, requestId) {
+    const call = await CallRepository.findOne({ providerCallId: callSid });
+    if (!call) {
+      logger.warn('Conversation Relay prompt for unknown call', { callSid, requestId });
+      return { reply: 'Sorry, this call could not be matched. Goodbye.', endCall: true };
+    }
+    if (!speech.trim()) {
+      return { reply: 'Sorry, I did not catch that. Could you say it again?', endCall: false };
+    }
+
+    const outcome = await this.processSpeech(call, speech, requestId, {
+      onAssistantUnavailable: () => ({ reply: FALLBACK_LINE, endCall: true }),
+    });
+    if (outcome.fallbackTwiml) {
+      // onAssistantUnavailable above returns a plain object here, not TwiML.
+      return outcome.fallbackTwiml;
+    }
+    return { reply: outcome.reply, endCall: Boolean(outcome.endCall || outcome.turnLimitReached) };
+  },
+
+  /**
+   * Shared core for both transports: records the caller's turn, asks the
+   * model, records the assistant's turn, and closes out the call record when
+   * the conversation ends. Returns a transport-neutral outcome; `handleTurn`
+   * turns it into TwiML, `relayTurn` returns it as plain text.
+   */
+  async processSpeech(call, speech, requestId, { onAssistantUnavailable }) {
     let transcript = await loadTranscript(call);
     transcript = await appendTurns(transcript, [
       { speaker: 'caller', text: speech, timestampSeconds: 0 },
@@ -149,9 +214,10 @@ export const callConversationService = {
     // One model call per turn, so the cap is enforced before spending another.
     if (countCallerTurns(transcript) >= MAX_CALLER_TURNS) {
       await this.finish(call, transcript, 'turn_limit_reached', requestId);
-      return telephonyAdapter.buildSayAndHangupTwiml(
-        'I have taken down everything so far and someone will call you back. Goodbye.'
-      );
+      return {
+        turnLimitReached: true,
+        reply: 'I have taken down everything so far and someone will call you back. Goodbye.',
+      };
     }
 
     let turn;
@@ -164,10 +230,7 @@ export const callConversationService = {
         error: err instanceof Error ? err.message : String(err),
       });
       await this.finish(call, transcript, 'assistant_unavailable', requestId);
-      return telephonyAdapter.buildVoicemailFallbackTwiml(
-        FALLBACK_LINE,
-        new URL('/api/v1/webhooks/telephony/recording', url).toString()
-      );
+      return { fallbackTwiml: onAssistantUnavailable() };
     }
 
     const reply = String(turn.reply || '').trim() || CLOSING_LINE;
@@ -185,7 +248,7 @@ export const callConversationService = {
 
     if (turn.endCall) {
       await this.finish(call, transcript, turn.intent, requestId, turn);
-      return telephonyAdapter.buildSayAndHangupTwiml(reply);
+      return { endCall: true, reply };
     }
 
     await CallRepository.updateOne(
@@ -193,11 +256,7 @@ export const callConversationService = {
       { status: 'in_progress', callerIntent: turn.intent || call.callerIntent },
     );
 
-    return telephonyAdapter.buildGatherTwiml({
-      prompt: reply,
-      actionUrl: this.gatherUrl(url, 0),
-      noInputUrl: this.gatherUrl(url, 1),
-    });
+    return { endCall: false, reply };
   },
 
   async askModel(call, transcript, requestId) {

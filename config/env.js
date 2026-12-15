@@ -79,6 +79,15 @@ const envSchema = z.object({
   TWILIO_ACCOUNT_SID: optionalString,
   TWILIO_AUTH_TOKEN: optionalString,
   TWILIO_WEBHOOK_SECRET: optionalString,
+  // The Twilio number outbound calls/SMS are placed from, when a per-user
+  // assignedPhoneNumber (CallSettings) is not set.
+  TWILIO_PHONE_NUMBER: optionalString,
+  // Verify v2 Service SID (console.twilio.com > Verify > Services). OTP send/check
+  // is disabled with a clear 503 until this is set.
+  TWILIO_VERIFY_SERVICE_SID: optionalString,
+  // wss:// URL Conversation Relay should connect to for the voice-AI WebSocket
+  // bridge. Falls back to deriving it from APP_URL when blank.
+  TWILIO_RELAY_WS_URL: optionalString,
   // Twilio retired the free "alice" voice in 2023 and silently remaps it; en-IN lands on a
   // paid Polly voice. Naming the voice keeps that choice (and its cost) explicit.
   TELEPHONY_VOICE: z.string().trim().default('Polly.Aditi'),
@@ -151,6 +160,12 @@ export const env = {
   HAS_SMTP: Boolean(raw.SMTP_HOST && raw.SMTP_FROM),
   HAS_RAZORPAY: Boolean(raw.RAZORPAY_KEY_ID && raw.RAZORPAY_KEY_SECRET),
   HAS_WHATSAPP: Boolean(raw.WHATSAPP_ACCESS_TOKEN && raw.WHATSAPP_PHONE_NUMBER_ID),
+  HAS_TWILIO: Boolean(raw.TWILIO_ACCOUNT_SID && raw.TWILIO_AUTH_TOKEN),
+  HAS_TWILIO_VERIFY: Boolean(raw.TWILIO_ACCOUNT_SID && raw.TWILIO_AUTH_TOKEN && raw.TWILIO_VERIFY_SERVICE_SID),
+  // wss:// derived from APP_URL (http->ws, https->wss) when not explicitly set.
+  TWILIO_RELAY_WS_URL:
+    raw.TWILIO_RELAY_WS_URL ||
+    `${raw.APP_URL.replace(/^https/, 'wss').replace(/^http/, 'ws')}/ws/telephony/relay`,
   HAS_GROQ: Boolean(raw.GROQ_API_KEY),
   HAS_TAVILY: Boolean(raw.TAVILY_API_KEY),
   WHATSAPP_GRAPH_VERSION: raw.WHATSAPP_GRAPH_VERSION || 'v21.0',

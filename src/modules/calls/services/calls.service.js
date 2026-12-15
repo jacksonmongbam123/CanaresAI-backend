@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
+import { env } from '../../../../config/env.js';
 import { AppError, ERROR_CODES } from '../../../constants/errors.js';
 import { QUEUES, SOCKET_EVENTS } from '../../../constants/events.js';
 import { enqueueJob } from '../../../queues/producers/job.producer.js';
 import { telephonyAdapter } from '../../../services/telephony/telephony.adapter.js';
+import { twilioRestAdapter } from '../../../services/telephony/twilioRest.adapter.js';
 import { notificationService } from '../../../services/email/notification.service.js';
 import { emitToUser } from '../../../sockets/events.js';
 import { WebhookEventRepository } from '../../admin/admin.repository.js';
@@ -103,6 +105,70 @@ export const callsService = {
     const deleted = await CallContactRepository.deleteOne({ _id: contactId, userId });
     if (!deleted) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Contact not found');
     return { deleted: true, contactId };
+  },
+
+  /**
+   * Places a real outbound call via Twilio. The callee hears the same AI
+   * assistant as an inbound caller would: once they answer, Twilio requests
+   * the `incoming` webhook for TwiML, which this call record's direction
+   * routes to the opening greeting instead of inbound contact-routing rules
+   * (see handleIncomingWebhook).
+   */
+  async placeOutboundCall(userId, { contactId, phoneNumber }) {
+    if (!twilioRestAdapter.isConfigured()) {
+      throw new AppError(
+        503,
+        ERROR_CODES.SERVICE_UNAVAILABLE,
+        'Twilio is not configured. Set TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN.'
+      );
+    }
+
+    let to = phoneNumber;
+    if (contactId) {
+      const contact = await CallContactRepository.findOne({ _id: contactId, userId });
+      if (!contact) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Contact not found');
+      to = contact.phoneNumber;
+    }
+    if (!to) {
+      throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'contactId or phoneNumber is required');
+    }
+
+    const settings = await CallSettingsRepository.findOne({ userId });
+    const from = settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER;
+    if (!from) {
+      throw new AppError(
+        400,
+        ERROR_CODES.VALIDATION_ERROR,
+        'No outbound number configured. Set an assigned phone number in Call Settings or TWILIO_PHONE_NUMBER.'
+      );
+    }
+
+    const placed = await twilioRestAdapter.createCall({
+      to,
+      from,
+      url: webhookUrl(env.APP_URL, 'incoming'),
+      statusCallback: webhookUrl(env.APP_URL, 'status'),
+    });
+
+    const call = await CallRepository.create({
+      userId,
+      provider: 'twilio',
+      providerCallId: placed.sid,
+      callerNumber: from,
+      receiverNumber: to,
+      direction: 'outbound',
+      status: 'ringing',
+      durationSeconds: 0,
+      recordingStorageKey: null,
+      transcriptId: null,
+      summary: null,
+      callerIntent: null,
+      startedAt: new Date().toISOString(),
+      endedAt: null,
+    });
+
+    emitToUser(userId, SOCKET_EVENTS.CALL_INCOMING, call);
+    return call;
   },
 
   async simulateInboundCall(userId, input, requestId) {
@@ -214,6 +280,22 @@ export const callsService = {
       errorMessage: null,
     });
 
+    // An outbound call we placed: Twilio requests this same webhook once the
+    // callee answers. "To" is the callee here, not our number, so the usual
+    // assignedPhoneNumber lookup below would never match — handle it first.
+    const outboundCall = await CallRepository.findOne({ providerCallId: callSid, direction: 'outbound' });
+    if (outboundCall) {
+      const settings = await CallSettingsRepository.findOne({ userId: outboundCall.userId });
+      const greeting = settings?.greetingMessage || 'Hello, this is an automated call.';
+      return {
+        deduplicated: false,
+        twiml:
+          settings?.voiceEngine === 'relay'
+            ? callConversationService.buildOpeningRelayTwiml(settings)
+            : callConversationService.buildOpeningTwiml(settings || { greetingMessage: greeting }, params.url),
+      };
+    }
+
     const calledNumber = String(params.payload.To || '');
     const callerNumber = String(params.payload.From || 'unknown');
     const matchedSettings = await CallSettingsRepository.findOne({ assignedPhoneNumber: calledNumber });
@@ -272,7 +354,10 @@ export const callsService = {
     if (matchedSettings.conversationMode !== false) {
       return {
         deduplicated: false,
-        twiml: callConversationService.buildOpeningTwiml(matchedSettings, params.url),
+        twiml:
+          matchedSettings.voiceEngine === 'relay'
+            ? callConversationService.buildOpeningRelayTwiml(matchedSettings)
+            : callConversationService.buildOpeningTwiml(matchedSettings, params.url),
       };
     }
 

@@ -7,6 +7,15 @@ export const createContactSchema = z.object({
   vipRouting: z.enum(['ai_handle', 'forward', 'block']).optional().default('ai_handle'),
 });
 
+export const placeCallSchema = z
+  .object({
+    contactId: z.string().min(1).optional(),
+    phoneNumber: z.string().min(5).max(32).optional(),
+  })
+  .refine((d) => Boolean(d.contactId || d.phoneNumber), {
+    message: 'contactId or phoneNumber is required',
+  });
+
 export const simulateCallSchema = z.object({
   callerNumber: z.string().min(5).max(32),
   receiverNumber: z.string().min(5).max(32).default('+15550001000'),

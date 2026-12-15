@@ -12,6 +12,10 @@ const callSettingsSchema = new Schema(
     recordingConsentRequired: { type: Boolean, default: true },
     // true: the assistant holds a spoken conversation. false: greet and record a message.
     conversationMode: { type: Boolean, default: true },
+    // 'gather': Twilio <Gather> speech-to-text, one HTTP round trip per turn (default,
+    // works with no extra setup). 'relay': Twilio Conversation Relay over a WebSocket —
+    // lower latency, needs TWILIO_RELAY_WS_URL reachable from Twilio.
+    voiceEngine: { type: String, enum: ['gather', 'relay'], default: 'gather' },
     availabilityMode: {
       type: String,
       enum: ['always_ai', 'when_busy', 'outside_hours', 'disabled'],

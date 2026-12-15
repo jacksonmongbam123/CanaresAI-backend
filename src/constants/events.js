@@ -18,6 +18,8 @@ export const SOCKET_EVENTS = {
   CALL_INCOMING: 'call:incoming',
   CALL_STATUS: 'call:status',
   CALL_COMPLETED: 'call:completed',
+  SMS_INCOMING: 'sms:incoming',
+  SMS_STATUS: 'sms:status',
   REMINDER_TRIGGERED: 'reminder:triggered',
   CALENDAR_UPDATED: 'calendar:updated',
   AGENT_RUN_STARTED: 'agent:run_started',

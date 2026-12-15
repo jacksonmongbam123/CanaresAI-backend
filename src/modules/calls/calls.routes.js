@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { authenticate } from '../../middleware/authenticate.js';
 import { validate } from '../../middleware/validate.js';
 import { callsController } from './controllers/calls.controller.js';
-import { createContactSchema, simulateCallSchema } from './validators/calls.validator.js';
+import { createContactSchema, placeCallSchema, simulateCallSchema } from './validators/calls.validator.js';
 
 const router = Router();
 
@@ -11,6 +11,7 @@ router.get('/contacts', callsController.listContacts);
 router.post('/contacts', validate({ body: createContactSchema }), callsController.createContact);
 router.delete('/contacts/:id', callsController.deleteContact);
 
+router.post('/outbound', validate({ body: placeCallSchema }), callsController.placeCall);
 router.post('/simulate', validate({ body: simulateCallSchema }), callsController.simulate);
 router.get('/', callsController.list);
 router.get('/:id', callsController.getOne);
