@@ -6,6 +6,42 @@ import { callsService } from '../../../modules/calls/services/calls.service.js';
 // gets for free: every lookup below is scoped to {_id, userId} by callsService itself, so a
 // call record that isn't the caller's own is simply not found (404), never returned.
 export function registerCallsTools() {
+  // Previously deliberately withheld (see tools/index.js's prior comment) for cost and
+  // hardening reasons — now added with the same guard whatsapp.send_message and
+  // sms.send use: risk: 'sensitive' makes policy.js pause for the user's own
+  // Approve/Reject before Twilio is ever asked to dial, no matter what the model says
+  // or what autonomy setting is in effect. Reuses callsService.placeOutboundCall
+  // exactly as the in-app Calls tab's "Call now" button does — same validation, same
+  // assigned-number lookup, same failure modes.
+  registerTool({
+    name: 'calls.place_call',
+    specialist: 'communication',
+    description:
+      "Place ONE real outbound call, via Twilio, to ONE phone number or saved contact. The callee hears the same AI call assistant an inbound caller would. Always pauses for the user's explicit approval before dialling, no matter what. Never call this in a loop to call a whole contact list or 'everyone' in one go — if asked to call several people, place one call at a time so the user can approve (or decline) each one individually.",
+    risk: 'sensitive',
+    idempotent: false,
+    args: z
+      .object({
+        contactId: z.string().min(1).optional().describe('Id of a saved call contact to dial, from calls.list or the contacts the user has configured.'),
+        phoneNumber: z.string().min(5).max(32).optional().describe('Phone number to dial, with country code (e.g. +919876543210), if not calling a saved contact.'),
+      })
+      .refine((d) => Boolean(d.contactId || d.phoneNumber), { message: 'contactId or phoneNumber is required' }),
+    async handler(ctx, args) {
+      const call = await callsService.placeOutboundCall(ctx.userId, {
+        contactId: args.contactId,
+        phoneNumber: args.phoneNumber,
+      });
+      return {
+        callId: String(call._id),
+        receiverNumber: call.receiverNumber,
+        status: call.status,
+      };
+    },
+    summarize(result) {
+      return `Placed a call to ${result.receiverNumber}.`;
+    },
+  });
+
   registerTool({
     name: 'calls.list',
     specialist: 'communication',

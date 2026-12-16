@@ -65,6 +65,9 @@ describe('agent tool registry: Task 3 tools are all present with the right risk 
       'calls.get_summary': 'read',
       'calls.get_transcript': 'read',
       'calls.get_intent': 'read',
+      'calls.place_call': 'sensitive',
+      'sms.list': 'read',
+      'sms.send': 'sensitive',
     };
     for (const [name, risk] of Object.entries(expected)) {
       assert.ok(byName[name], `expected tool "${name}" to be registered`);

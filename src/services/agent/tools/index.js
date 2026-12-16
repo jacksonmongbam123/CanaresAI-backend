@@ -5,6 +5,7 @@ import { registerRemindersTools } from './reminders.tools.js';
 import { registerNotifyTools } from './notify.tools.js';
 import { registerOcrTools } from './ocr.tools.js';
 import { registerCallsTools } from './calls.tools.js';
+import { registerSmsTools } from './sms.tools.js';
 import { registerWhatsappTools } from './whatsapp.tools.js';
 import { registerWebTools } from './web.tools.js';
 import { registerDelegateTools } from './delegate.tools.js';
@@ -15,18 +16,19 @@ let registered = false;
  * Registers every built-in tool exactly once per process. Idempotent so it is
  * safe to call from both app boot and a test file that imports it directly.
  *
- * calls.tools.js and ocr.tools.js only expose *read* access to call/OCR records
- * the user already has (summaries, transcripts, caller intent, extracted text)
- * plus re-running extraction on an already-uploaded image — never placing a
- * call or uploading a new image. Outbound call placement and
- * subscription-changing tools are still deliberately never registered here
- * (report section 4.4 / section 9.5) — payments/plan changes are never
- * exposed to the model, and placing a real phone call has its own cost and
- * hardening needs that haven't been done yet.
+ * ocr.tools.js only exposes *read* access to OCR records the user already
+ * has (extracted text), plus re-running extraction on an already-uploaded
+ * image — never uploading a new image. Subscription-changing tools are
+ * still deliberately never registered here (report section 9.5) —
+ * payments/plan changes are never exposed to the model.
  *
- * WhatsApp sending (whatsapp.tools.js) *is* registered, but only behind
- * risk: 'sensitive', which policy.js makes an unconditional approval gate —
- * see that file's own header comment for why this is safe to expose.
+ * calls.place_call, sms.send and WhatsApp sending (whatsapp.tools.js) *are*
+ * registered — outbound calling was previously withheld here for cost and
+ * hardening reasons, and SMS sending simply hadn't been built — but only
+ * behind risk: 'sensitive', which policy.js makes an unconditional approval
+ * gate: the user must tap Approve before Twilio is ever asked to dial or
+ * text, no matter what the model says or what autonomy setting is in
+ * effect. See each tool file's own header comment for details.
  */
 export function registerAllTools() {
   if (registered) return;
@@ -37,6 +39,7 @@ export function registerAllTools() {
   registerNotifyTools();
   registerOcrTools();
   registerCallsTools();
+  registerSmsTools();
   registerWhatsappTools();
   registerWebTools();
   // Task 5 (multi-agent coordination): one delegate.* tool per specialist, registered
