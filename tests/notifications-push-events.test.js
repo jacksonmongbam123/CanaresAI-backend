@@ -17,6 +17,12 @@ let expoFake;
 let expoMessages;
 let graphFake;
 
+// Toggled on by the "mixed Expo projects" test below: while true, a batch of
+// more than one message is refused the way the real Expo API refuses tokens
+// minted under different EAS projects in the same request, so the test can
+// check the adapter's single-message-per-request fallback actually fires.
+let expoRejectMixedBatches = false;
+
 /** Fake of https://exp.host/--/api/v2/push/send: records what it was sent, says "ok" to all of it. */
 function startFakeExpo() {
   expoMessages = [];
@@ -25,6 +31,22 @@ function startFakeExpo() {
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
       const batch = JSON.parse(Buffer.concat(chunks).toString() || '[]');
+      if (expoRejectMixedBatches && batch.length > 1) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            errors: [
+              {
+                code: 'PUSH_TOO_MANY_EXPERIENCE_IDS',
+                type: 'USER',
+                message: 'All push notification messages in the same request must be for the same project.',
+                details: {},
+              },
+            ],
+          })
+        );
+        return;
+      }
       expoMessages.push(...batch);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ data: batch.map(() => ({ status: 'ok', id: crypto.randomUUID() })) }));
@@ -163,6 +185,54 @@ describe('push notification delivery', () => {
     }, 2000);
     assert.equal(delivery.status, 'failed', 'with no device registered, there is nothing to deliver to');
     assert.equal(expoMessages.length, 0, 'no device left registered, so nothing should have been sent');
+  });
+
+  it('a mix of tokens from different Expo projects still delivers to the live one(s)', async () => {
+    const user = await h.newUser();
+    // Stands in for the real scenario: one token minted under an EAS
+    // project this app no longer builds under (e.g. after switching EAS
+    // accounts), left behind alongside a current, live token.
+    await h.api('POST', '/notifications/push-token', {
+      token: user.token,
+      body: { token: 'ExponentPushToken[fake-stale-project]', platform: 'android' },
+    });
+    await h.api('POST', '/notifications/push-token', {
+      token: user.token,
+      body: { token: 'ExponentPushToken[fake-live-device]', platform: 'android' },
+    });
+
+    expoMessages.length = 0;
+    expoRejectMixedBatches = true;
+    try {
+      const { notificationService } = await import('../src/services/email/notification.service.js');
+      await notificationService.dispatch({
+        userId: user.id,
+        type: 'system',
+        title: 'Mixed-project test',
+        body: 'x',
+        idempotencyKey: `test-push-mixed:${user.id}`,
+      });
+
+      const delivered = await waitFor(() => (expoMessages.length ? expoMessages : null), 4000);
+      assert.ok(delivered, 'expected the adapter to fall back to per-message requests and still deliver');
+      assert.equal(expoMessages.length, 2, 'both tokens should have been sent, one request each');
+
+      const { NotificationDeliveryRepository } = await import(
+        '../src/modules/notifications/notifications.repository.js'
+      );
+      const delivery = await waitFor(async () => {
+        const rows = await NotificationDeliveryRepository.findMany({ userId: user.id, channel: 'push' });
+        const done = rows.find((r) => r.status !== 'queued');
+        return done ?? null;
+      }, 4000);
+      assert.equal(
+        delivery.status,
+        'delivered',
+        'a mismatched sibling token must not block delivery to the live one'
+      );
+    } finally {
+      expoRejectMixedBatches = false;
+    }
   });
 });
 
