@@ -23,12 +23,25 @@ function cosineSimilarity(a, b) {
   return denom === 0 ? 0 : dot / denom;
 }
 
+/**
+ * The `t.length > 2` filter below exists to drop noise words ("a", "of", "to") out of
+ * the overlap score — but tokenizing by *splitting* on every non-alphanumeric
+ * character broke a dotted section/clause/version number like "3.1" or "2.4.5" into
+ * lone single-digit tokens ("3", "1") first, which that same filter then discarded
+ * entirely. A query that was ONLY a section number (exactly what someone searching a
+ * contract or spec actually types) ended up with qTokens.size === 0 and scored 0
+ * against every chunk, however exact the match in the text.
+ *
+ * Tokenizing by *matching* instead avoids that: a run of letters is one token, and a
+ * run of digits with internal dots ("3.1", "2.4.5") is kept together as one token
+ * rather than torn apart at each dot. A numeric token is let through regardless of
+ * length — unlike a short word, a bare digit ("3") is still a meaningful search term.
+ */
 function lexicalOverlapScore(query, text) {
   const qTokens = new Set(
-    query
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter((t) => t.length > 2)
+    (query.toLowerCase().match(/[a-z]+|\d+(?:\.\d+)*/g) || []).filter(
+      (t) => t.length > 2 || /^\d+(\.\d+)*$/.test(t)
+    )
   );
   if (qTokens.size === 0) return 0;
   const tLower = text.toLowerCase();
