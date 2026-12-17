@@ -148,6 +148,18 @@ export const documentsService = {
     };
   },
 
+  /**
+   * Lightest-weight lookup for "does this document exist and belong to this user" —
+   * used when wiring a just-uploaded documentId into an agent run, where a missing or
+   * foreign id should be silently skipped rather than thrown as a 404. Returns null
+   * instead of throwing, and fetches none of the heavier page/analysis/chunk data.
+   */
+  async getBasicInfo(userId, documentId) {
+    const doc = await DocumentRepository.findOne({ _id: documentId, userId });
+    if (!doc) return null;
+    return { id: String(doc._id), name: doc.name, status: doc.status, mimeType: doc.mimeType };
+  },
+
   async getStatus(userId, documentId) {
     const doc = await DocumentRepository.findOne({ _id: documentId, userId });
     if (!doc) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Document not found');

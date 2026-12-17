@@ -6,6 +6,11 @@ export const createRunSchema = z.object({
   mode: z.enum(['auto', 'plan_only']).optional().default('auto'),
   clientKey: z.string().min(1).max(200).optional(),
   autonomy: z.enum(['ask_sensitive', 'ask_all']).optional(),
+  // Document(s) the client just attached via /documents/upload in this same turn (e.g. an
+  // image picked from the chat composer). Without this, the agent has no way to know a
+  // document was attached except by guessing from the message text and calling documents.list
+  // — which can easily miss it or reach for ocr.* instead, since OCR is an unrelated feature.
+  documentIds: z.array(z.string().min(1)).max(5).optional(),
 });
 
 export const listRunsQuerySchema = z.object({

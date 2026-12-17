@@ -5,6 +5,7 @@ import { enqueueJob } from '../../../queues/producers/job.producer.js';
 import { listTools } from '../../../services/agent/registry.js';
 import { registerAllTools } from '../../../services/agent/tools/index.js';
 import { auditService } from '../../../services/audit/audit.service.js';
+import { documentsService } from '../../documents/services/documents.service.js';
 import { subscriptionsService } from '../../subscriptions/services/subscriptions.service.js';
 import {
   AgentApprovalRepository,
@@ -24,6 +25,36 @@ function assertAgentEnabled() {
       'The agent is not enabled on this server. It requires MongoDB and Redis to be configured for durable pause/resume and crash recovery.'
     );
   }
+}
+
+/**
+ * The client (chat composer's attachment picker) uploads a file via
+ * /documents/upload in the same turn as the message, then sends us the
+ * resulting documentId alongside it. Without this, the agent has no
+ * structured signal that anything was attached — it would have to infer
+ * one from the message text alone and guess at documents.list, which is
+ * fragile and (per past incidents) prone to reaching for the unrelated
+ * ocr.* tools instead when the message happens to mention "image"/"JPEG".
+ * This resolves each id (skipping any that don't exist or aren't the
+ * caller's — most likely a stale id from an earlier, cleared attachment)
+ * and returns a short note to append to the run's internal goal, never to
+ * the stored chat message itself, so the chat transcript stays exactly
+ * what the user typed.
+ */
+async function buildAttachmentNote(userId, documentIds) {
+  if (!documentIds?.length) return '';
+  const infos = await Promise.all(documentIds.map((id) => documentsService.getBasicInfo(userId, id).catch(() => null)));
+  const found = infos.filter(Boolean);
+  if (!found.length) return '';
+  const lines = found.map(
+    (d) => `- documentId ${d.id}: "${d.name}" (${d.mimeType || 'unknown type'}), processing status: ${d.status}`
+  );
+  return (
+    '\n\n[The user just attached the following via the chat composer\'s own upload — this went through ' +
+    'the Documents pipeline, NOT ocr.*. Use documents.get_info/search/ask with the id(s) below; do not call ' +
+    "ocr.list or conclude nothing was attached just because documents.list hasn't caught up yet:\n" +
+    `${lines.join('\n')}]`
+  );
 }
 
 function threadTitleFromMessage(message) {
@@ -54,7 +85,7 @@ export const agentService = {
     return listTools();
   },
 
-  async createRun(userId, { message, threadId, mode, clientKey, autonomy, channel }, requestId) {
+  async createRun(userId, { message, threadId, mode, clientKey, autonomy, channel, documentIds }, requestId) {
     assertAgentEnabled();
     registerAllTools();
 
@@ -89,10 +120,15 @@ export const agentService = {
       { messageCount: (thread.messageCount || 0) + 1, lastMessageAt: new Date() }
     );
 
+    // The stored chat message above keeps exactly what the user typed; the attachment
+    // note (if any) only goes into the run's internal goal, which is what's actually
+    // fed to the planner/model — see buildAttachmentNote.
+    const attachmentNote = await buildAttachmentNote(userId, documentIds);
+
     const run = await AgentRunRepository.create({
       userId,
       threadId: String(thread._id),
-      goal: message,
+      goal: message + attachmentNote,
       status: 'queued',
       autonomy: autonomy || 'ask_sensitive',
       requestId: requestId ?? null,

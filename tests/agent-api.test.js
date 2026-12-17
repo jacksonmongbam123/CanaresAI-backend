@@ -13,11 +13,13 @@ let AgentRunRepository;
 let AgentStepRepository;
 let AgentThreadRepository;
 let recoverStaleAgentRuns;
+let documentsService;
 
 before(async () => {
   h = await startHarness();
   ({ AgentRunRepository, AgentStepRepository, AgentThreadRepository } = await import('../src/modules/agent/agent.repository.js'));
   ({ recoverStaleAgentRuns } = await import('../src/services/agent/recovery.js'));
+  ({ documentsService } = await import('../src/modules/documents/services/documents.service.js'));
 });
 
 after(async () => {
@@ -367,5 +369,62 @@ describe('agent: crash recovery', () => {
     const steps = (await h.api('GET', `/agent/runs/${run._id}/steps`, { token: user.token })).data.steps;
     const readStep = steps.find((s) => s.index === 1);
     assert.equal(readStep.status, 'succeeded', 'a dangling read step should be safely re-run, not left failed');
+  });
+});
+
+describe('agent: run creation threads through an attached document', () => {
+  it("tells the agent what was attached, without altering the chat message shown to the user", async () => {
+    const user = await h.newUser();
+    // A minimal, magic-bytes-valid JPEG — content doesn't matter, only that
+    // uploadDocument accepts it and creates a real, owned Document record.
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x04, 0x00, 0x10, 0xff, 0xd9]);
+    const doc = await documentsService.uploadDocument({
+      userId: user.id,
+      buffer: jpeg,
+      originalName: 'receipt.jpg',
+      mimeType: 'image/jpeg',
+    });
+
+    const message = 'I have attached a JPEG';
+    const createRes = await h.api('POST', '/agent/runs', {
+      token: user.token,
+      body: { message, documentIds: [String(doc._id)] },
+    });
+    assert.equal(createRes.status, 202);
+
+    const run = await AgentRunRepository.findOne({ _id: createRes.data.runId, userId: user.id });
+    // The stored chat message must stay exactly what the user typed...
+    const AgentMessageRepository = (await import('../src/modules/agent/agent.repository.js')).AgentMessageRepository;
+    const messages = await AgentMessageRepository.findMany({ threadId: run.threadId, userId: user.id }, { sort: { createdAt: 1 } });
+    const userMessage = messages.find((m) => m.role === 'user');
+    assert.equal(userMessage.content, message);
+    // ...while the run's internal goal (what's actually fed to the planner/model)
+    // carries the resolved document id and a pointer to the right tool family,
+    // so the agent isn't left to guess from the text alone and reach for ocr.*.
+    assert.ok(run.goal.includes(String(doc._id)), 'goal should reference the attached document id');
+    assert.ok(run.goal.includes('documents.get_info'), 'goal should steer the agent to documents.*, not ocr.*');
+    // The note does mention "ocr.list" once, but only to tell the agent NOT to call it —
+    // assert that framing rather than bare absence of the substring.
+    assert.ok(run.goal.includes('do not call'), 'goal should explicitly warn the agent off ocr.list, not just mention documents.*');
+  });
+
+  it('silently ignores a documentId that does not belong to the caller', async () => {
+    const owner = await h.newUser();
+    const stranger = await h.newUser();
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x04, 0x00, 0x10, 0xff, 0xd9]);
+    const doc = await documentsService.uploadDocument({
+      userId: owner.id,
+      buffer: jpeg,
+      originalName: 'private.jpg',
+      mimeType: 'image/jpeg',
+    });
+
+    const createRes = await h.api('POST', '/agent/runs', {
+      token: stranger.token,
+      body: { message: 'what is in this image', documentIds: [String(doc._id)] },
+    });
+    assert.equal(createRes.status, 202);
+    const run = await AgentRunRepository.findOne({ _id: createRes.data.runId, userId: stranger.id });
+    assert.equal(run.goal, 'what is in this image', "a foreign document id must not leak into another user's run, or even be acknowledged");
   });
 });
