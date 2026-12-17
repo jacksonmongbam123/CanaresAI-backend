@@ -88,8 +88,10 @@ tool also now declares a `specialist` (Task 5, see below) — shown as its own c
 | `documents.ask` | documents | read (taint source) | `retrieveChunks()` + extracted `answerFromChunks()` (same RAG prompt/model call as document chat) | `{documentIds[1-20], question}` | `{answer, sources: [{documentId, documentName, pageNumber, chunkId, excerpt, score}]}` |
 | `notes.search` (taint source), `notes.create` | documents | read / write | `notesService` | — (unchanged from the first pass) | — |
 | `reminders.list` | reminders | read | `remindersService.list` | `{}` | `Reminder[]` |
-| `reminders.create` | reminders | write | `remindersService.create` | `{title, scheduledAtUtc, timezone}` | `{id, title, scheduledAtUtc, status}` |
+| `reminders.create` | reminders | write | `remindersService.create` | `{title, scheduledAtUtc, timezone, recurrenceRule?}` | `{id, title, scheduledAtUtc, recurrenceRule}` |
 | `reminders.update` | reminders | write | `remindersService.update` | `{reminderId, title?, scheduledAtUtc?, timezone?, recurrenceRule?, status?('scheduled'\|'completed'\|'cancelled')}` | `{id, title, scheduledAtUtc, status}` |
+| `reminders.complete` | reminders | write | `remindersService.complete` | `{reminderId}` | `{id, title, status:'completed'}` |
+| `reminders.delete` | reminders | **sensitive** | `remindersService.delete` | `{reminderId}` | `{deleted: true, reminderId}` |
 
 `reminders.create` (and `reminders.update` when it reschedules) also dispatch a one-time
 `reminder_created` notification (best-effort, same as the Google Calendar mirror above — a
@@ -98,10 +100,6 @@ scheduledAtUtc, timezone, recurrenceRule}`; the frontend's push listener reads t
 the device's own Clock app and set a real native alarm, whether the reminder was created from the
 app's UI or by this agent. This is a distinct notification type from `reminder` (which still means
 only "this reminder is now due"), so it can never be miscounted as one by a title/body match.
-Note: `reminders.create`'s own schema above has no `recurrenceRule` — an agent-created reminder
-cannot start out recurring; use `reminders.update` right after to add one if needed.
-| `reminders.complete` | reminders | write | `remindersService.complete` | `{reminderId}` | `{id, title, status:'completed'}` |
-| `reminders.delete` | reminders | **sensitive** | `remindersService.delete` | `{reminderId}` | `{deleted: true, reminderId}` |
 | `ocr.list` | documents | read | `ocrService.listJobs` | `{}` | `OcrJob[]` (`id, originalName, status, reviewStatus, hasResult`) |
 | `ocr.get` | documents | read (taint source) | `ocrService.getJob` | `{ocrJobId}` | `{id, originalName, status, reviewStatus, errorMessage, extractedText, extractedFields}` (corrected values preferred over raw) |
 | `ocr.extract` | documents | write | `ocrService.reprocess` | `{ocrJobId}` | service's own re-queue result; re-run status readable afterward via `ocr.get` |

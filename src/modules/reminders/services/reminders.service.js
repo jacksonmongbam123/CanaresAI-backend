@@ -300,7 +300,12 @@ export const remindersService = {
       scheduledAtUtc: due.toISOString(),
       nextRunAt: due.toISOString(),
       timezone: input.timezone,
-      recurrenceRule: input.recurrenceRule,
+      // Default explicitly rather than relying on the Mongoose schema
+      // default: the in-memory store (used when Mongo isn't connected)
+      // writes payloads as given, with no schema to fall back on, so an
+      // omitted recurrenceRule must already be 'none' by the time it gets
+      // here to behave the same on both backends.
+      recurrenceRule: input.recurrenceRule ?? 'none',
       status: 'scheduled',
       completedAt: null,
     });

@@ -27,24 +27,37 @@ export function registerRemindersTools() {
   registerTool({
     name: 'reminders.create',
     specialist: 'reminders',
-    description: 'Create a reminder for the user at a specific UTC time.',
+    description:
+      'Create a reminder for the user at a specific UTC time. Optionally recurring — pass ' +
+      'recurrenceRule for a reminder that repeats; omit it (or pass "none") for a one-off.',
     risk: 'write',
     idempotent: false,
     args: z.object({
       title: z.string().min(1).max(200),
       scheduledAtUtc: z.string().datetime({ offset: true }),
       timezone: z.string().min(1),
+      recurrenceRule: z.enum(['none', 'daily', 'weekly', 'monthly']).optional(),
     }),
     async handler(ctx, args) {
       const reminder = await remindersService.create(ctx.userId, args);
-      return { id: String(reminder._id), title: reminder.title, scheduledAtUtc: reminder.scheduledAtUtc };
+      return {
+        id: String(reminder._id),
+        title: reminder.title,
+        scheduledAtUtc: reminder.scheduledAtUtc,
+        recurrenceRule: reminder.recurrenceRule,
+      };
     },
-    async verify(ctx, _args, result) {
+    async verify(ctx, args, result) {
       const found = await remindersService.getOne(ctx.userId, result.id).catch(() => null);
-      return found ? { ok: true } : { ok: false, note: 'Reminder not found on re-read after creation.' };
+      if (!found) return { ok: false, note: 'Reminder not found on re-read after creation.' };
+      if (args.recurrenceRule && found.reminder.recurrenceRule !== args.recurrenceRule) {
+        return { ok: false, note: 'Recurrence rule does not reflect what was requested.' };
+      }
+      return { ok: true };
     },
     summarize(result) {
-      return `Created reminder "${result.title}" for ${result.scheduledAtUtc}.`;
+      const repeat = result.recurrenceRule && result.recurrenceRule !== 'none' ? ` (repeats ${result.recurrenceRule})` : '';
+      return `Created reminder "${result.title}" for ${result.scheduledAtUtc}${repeat}.`;
     },
   });
 

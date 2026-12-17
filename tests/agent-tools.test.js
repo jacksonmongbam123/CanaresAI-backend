@@ -116,6 +116,41 @@ describe('agent tools: calendar.search / calendar.update', () => {
   });
 });
 
+describe('agent tools: reminders.create with a recurrence rule', () => {
+  it('creates a recurring reminder directly, confirmed via the reminders API', async () => {
+    const user = await h.newUser();
+    const create = await runSingleTool(user.token, 'Remind me to check stock every week', 'reminders.create', {
+      title: 'Check stock',
+      scheduledAtUtc: tomorrowIso(),
+      timezone: 'Asia/Kolkata',
+      recurrenceRule: 'weekly',
+    });
+    assert.equal(create.finished.status, 'completed');
+    assert.equal(create.toolStep.status, 'succeeded');
+
+    const afterCreate = await h.api('GET', '/reminders', { token: user.token });
+    const reminder = afterCreate.data.reminders.find((r) => r.title === 'Check stock');
+    assert.ok(reminder, 'the recurring reminder was created');
+    assert.equal(reminder.recurrenceRule, 'weekly');
+  });
+
+  it('still defaults to a one-off reminder when recurrenceRule is omitted', async () => {
+    const user = await h.newUser();
+    const create = await runSingleTool(user.token, 'Remind me to call Ramji tomorrow', 'reminders.create', {
+      title: 'Call Ramji',
+      scheduledAtUtc: tomorrowIso(),
+      timezone: 'Asia/Kolkata',
+    });
+    assert.equal(create.finished.status, 'completed');
+    assert.equal(create.toolStep.status, 'succeeded');
+
+    const afterCreate = await h.api('GET', '/reminders', { token: user.token });
+    const reminder = afterCreate.data.reminders.find((r) => r.title === 'Call Ramji');
+    assert.ok(reminder, 'the reminder was created');
+    assert.equal(reminder.recurrenceRule, 'none');
+  });
+});
+
 describe('agent tools: reminders.update / reminders.complete', () => {
   it('updates a reminder and then completes it, both confirmed via the reminders API', async () => {
     const user = await h.newUser();
