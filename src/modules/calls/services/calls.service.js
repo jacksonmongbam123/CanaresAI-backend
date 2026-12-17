@@ -10,6 +10,7 @@ import { emitToUser } from '../../../sockets/events.js';
 import { WebhookEventRepository } from '../../admin/admin.repository.js';
 import { CallSettingsRepository } from '../../call-assistant/callAssistant.repository.js';
 import { callAssistantService } from '../../call-assistant/services/callAssistant.service.js';
+import { remindersService } from '../../reminders/services/reminders.service.js';
 import { callConversationService } from './callConversation.service.js';
 import {
   CallContactRepository,
@@ -171,6 +172,69 @@ export const callsService = {
     return call;
   },
 
+  /**
+   * System-placed call reading back a missed reminder (see
+   * reminder-escalation.worker.js) — not a user action, so unlike
+   * placeOutboundCall this is never gated behind the agent's own
+   * approval flow; the user pre-authorized it by turning the reminder's
+   * own call-escalation toggle on. Reuses the same Twilio call/webhook
+   * plumbing as a normal outbound call, but tags the Call record with
+   * purpose 'reminder_escalation' so handleIncomingWebhook and
+   * handleGatherWebhook run the short fixed script below (see those
+   * functions) instead of the general AI call-assistant conversation.
+   */
+  async placeReminderEscalationCall(userId, { reminderId, phoneNumber, title }) {
+    if (!twilioRestAdapter.isConfigured()) {
+      throw new AppError(
+        503,
+        ERROR_CODES.SERVICE_UNAVAILABLE,
+        'Twilio is not configured. Set TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN.'
+      );
+    }
+    if (!phoneNumber) {
+      throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'phoneNumber is required');
+    }
+
+    const settings = await CallSettingsRepository.findOne({ userId });
+    const from = settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER;
+    if (!from) {
+      throw new AppError(
+        400,
+        ERROR_CODES.VALIDATION_ERROR,
+        'No outbound number configured. Set an assigned phone number in Call Settings or TWILIO_PHONE_NUMBER.'
+      );
+    }
+
+    const placed = await twilioRestAdapter.createCall({
+      to: phoneNumber,
+      from,
+      url: webhookUrl(env.APP_URL, 'incoming'),
+      statusCallback: webhookUrl(env.APP_URL, 'status'),
+    });
+
+    const call = await CallRepository.create({
+      userId,
+      provider: 'twilio',
+      providerCallId: placed.sid,
+      callerNumber: from,
+      receiverNumber: phoneNumber,
+      direction: 'outbound',
+      status: 'ringing',
+      durationSeconds: 0,
+      recordingStorageKey: null,
+      transcriptId: null,
+      summary: null,
+      callerIntent: null,
+      startedAt: new Date().toISOString(),
+      endedAt: null,
+      purpose: 'reminder_escalation',
+      metadata: { reminderId: String(reminderId), title },
+    });
+
+    emitToUser(userId, SOCKET_EVENTS.CALL_INCOMING, call);
+    return call;
+  },
+
   async simulateInboundCall(userId, input, requestId) {
     const providerCallId = `sim_${crypto.randomUUID()}`;
     const startedAt = new Date(Date.now() - input.durationSeconds * 1000);
@@ -285,6 +349,19 @@ export const callsService = {
     // assignedPhoneNumber lookup below would never match — handle it first.
     const outboundCall = await CallRepository.findOne({ providerCallId: callSid, direction: 'outbound' });
     if (outboundCall) {
+      // A reminder-escalation call runs a short fixed script, not the general
+      // AI call-assistant conversation — see placeReminderEscalationCall.
+      if (outboundCall.purpose === 'reminder_escalation') {
+        const title = outboundCall.metadata?.title || 'you have a reminder';
+        return {
+          deduplicated: false,
+          twiml: telephonyAdapter.buildGatherTwiml({
+            prompt: `This is your Canares AI reminder call. Reminder: ${title}. Say done if you've handled it, or just hang up to be reminded again later.`,
+            actionUrl: webhookUrl(params.url, 'gather'),
+          }),
+        };
+      }
+
       const settings = await CallSettingsRepository.findOne({ userId: outboundCall.userId });
       const greeting = settings?.greetingMessage || 'Hello, this is an automated call.';
       return {
@@ -385,6 +462,26 @@ export const callsService = {
       })
     ) {
       throw new AppError(401, ERROR_CODES.WEBHOOK_VERIFICATION_FAILED, 'Invalid telephony webhook signature');
+    }
+
+    // A reminder-escalation call never reaches the general AI conversation
+    // engine — it has exactly one turn to understand, so it's handled here
+    // directly instead of through callConversationService.handleTurn.
+    const callSid = String(params.payload.CallSid || '');
+    const call = callSid ? await CallRepository.findOne({ providerCallId: callSid }) : null;
+    if (call?.purpose === 'reminder_escalation') {
+      const speech = String(params.payload.SpeechResult || '').toLowerCase();
+      const reminderId = call.metadata?.reminderId;
+      if (reminderId && /\bdone\b|\bcomplete/.test(speech)) {
+        // Best-effort: the reminder may already be completed, cancelled, or
+        // gone by the time the call reaches this point — none of that should
+        // turn into a dropped call or an error message read to the user.
+        await remindersService.complete(call.userId, reminderId).catch(() => {});
+        return { twiml: telephonyAdapter.buildSayAndHangupTwiml("Got it, marked as done. Goodbye.") };
+      }
+      return {
+        twiml: telephonyAdapter.buildSayAndHangupTwiml('Okay, I will remind you again later. Goodbye.'),
+      };
     }
 
     const twiml = await callConversationService.handleTurn({

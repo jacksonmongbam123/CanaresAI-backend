@@ -12,6 +12,8 @@ export const createReminderSchema = z.object({
   scheduledAtUtc: z.string().datetime(),
   timezone: timezoneSchema.optional().default('UTC'),
   recurrenceRule: z.enum(['none', 'daily', 'weekly', 'monthly']).optional().default('none'),
+  callEscalationEnabled: z.boolean().optional().default(false),
+  escalationDelaySeconds: z.number().int().min(10).max(3600).optional().default(60),
 });
 
 export const updateReminderSchema = z.object({
@@ -20,4 +22,6 @@ export const updateReminderSchema = z.object({
   timezone: timezoneSchema.optional(),
   recurrenceRule: z.enum(['none', 'daily', 'weekly', 'monthly']).optional(),
   status: z.enum(['scheduled', 'completed', 'cancelled']).optional(),
+  callEscalationEnabled: z.boolean().optional(),
+  escalationDelaySeconds: z.number().int().min(10).max(3600).optional(),
 });

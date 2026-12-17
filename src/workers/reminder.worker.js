@@ -63,13 +63,36 @@ export async function processReminderJob(data) {
     triggeredAt: nowIso,
   });
 
+  // Call-escalation: if the user has this reminder set to call them when missed,
+  // queue a check for escalationDelaySeconds from now. That job (see
+  // reminder-escalation.worker.js) only actually places a call if the
+  // notification dispatched above is still unread when it fires — most
+  // reminders get read well before then, so most never reach a call.
+  if (reminder.callEscalationEnabled) {
+    const delayMs = Math.max(10, Number(reminder.escalationDelaySeconds) || 60) * 1000;
+    await ReminderRepository.updateOne({ _id: reminderId, userId }, { escalationStatus: 'scheduled' });
+    await enqueueJob(
+      QUEUES.REMINDER_ESCALATION,
+      'escalate-reminder',
+      { reminderId, userId, occurrenceKey, notificationIdempotencyKey: `rem-occ:${occurrenceKey}` },
+      { jobId: `rem-esc-${occurrenceKey}`, delayMs }
+    );
+  }
+
   // Handle recurrence
   const nextDate = computeNextFutureOccurrence(reminder.scheduledAtUtc, reminder.recurrenceRule);
   if (nextDate) {
     const nextOccKey = occurrenceKeyFor(reminderId, nextDate);
     await ReminderRepository.updateOne(
       { _id: reminderId, userId },
-      { scheduledAtUtc: nextDate.toISOString(), nextRunAt: nextDate.toISOString(), status: 'scheduled' }
+      {
+        scheduledAtUtc: nextDate.toISOString(),
+        nextRunAt: nextDate.toISOString(),
+        status: 'scheduled',
+        // Reset for the new occurrence — the escalation job above is scoped to
+        // the occurrence that just fired, not this next one.
+        escalationStatus: 'none',
+      }
     );
     const existingNext = await ReminderOccurrenceRepository.findOne({ occurrenceKey: nextOccKey });
     if (!existingNext) {

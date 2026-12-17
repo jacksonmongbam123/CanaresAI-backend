@@ -15,6 +15,7 @@ import { processNotificationJob } from './notification.worker.js';
 import { processOcrJob } from './ocr.worker.js';
 import { checkUpcomingEventReminders } from './event-reminder.worker.js';
 import { processReminderJob } from './reminder.worker.js';
+import { processReminderEscalationJob } from './reminder-escalation.worker.js';
 import { processWhatsappOutboundJob } from './whatsapp-outbound.worker.js';
 
 const activeWorkers = [];
@@ -27,6 +28,7 @@ const WORKER_REGISTRY = [
   { queue: QUEUES.EMBEDDING, concurrency: 3, handler: processEmbeddingJob },
   { queue: QUEUES.OCR, concurrency: 4, handler: processOcrJob },
   { queue: QUEUES.REMINDER, concurrency: 6, handler: processReminderJob },
+  { queue: QUEUES.REMINDER_ESCALATION, concurrency: 4, handler: processReminderEscalationJob },
   { queue: QUEUES.NOTIFICATION, concurrency: 8, handler: processNotificationJob },
   { queue: QUEUES.CALENDAR_SYNC, concurrency: 3, handler: processCalendarSyncJob },
   { queue: QUEUES.AGENT, concurrency: env.AGENT_MAX_CONCURRENT_RUNS, handler: processAgentJob },

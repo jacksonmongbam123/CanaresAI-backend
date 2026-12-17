@@ -4,6 +4,7 @@ export const QUEUES = {
   EMBEDDING: 'embedding-queue',
   OCR: 'ocr-queue',
   REMINDER: 'reminder-queue',
+  REMINDER_ESCALATION: 'reminder-escalation-queue',
   NOTIFICATION: 'notification-queue',
   CALENDAR_SYNC: 'calendar-sync-queue',
   AGENT: 'agent-queue',

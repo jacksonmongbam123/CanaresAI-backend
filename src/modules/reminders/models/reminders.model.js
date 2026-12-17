@@ -18,6 +18,21 @@ const reminderSchema = new Schema(
     completedAt: { type: Date, default: null },
     // Id of the Google Calendar event mirroring this reminder, when one exists
     googleEventId: { type: String, default: null },
+    // Call-escalation: if the in-app/push notification for this reminder is still
+    // unread after escalationDelaySeconds, the user gets an automated phone call
+    // reading the reminder back to them. Off by default — existing reminders are
+    // unaffected until a user turns this on for one.
+    callEscalationEnabled: { type: Boolean, default: false },
+    escalationDelaySeconds: { type: Number, default: 60, min: 10, max: 3600 },
+    // Per-occurrence state, reset to 'none' whenever a fresh occurrence is scheduled
+    // (see scheduleReminderJob): 'scheduled' once the escalation check is queued,
+    // 'called' once the call was placed, 'skipped' if it wasn't needed or couldn't be
+    // placed (already read, feature off by the time it fired, no phone number on file).
+    escalationStatus: {
+      type: String,
+      enum: ['none', 'scheduled', 'called', 'skipped'],
+      default: 'none',
+    },
   },
   { timestamps: true }
 );

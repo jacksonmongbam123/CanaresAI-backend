@@ -29,7 +29,10 @@ export function registerRemindersTools() {
     specialist: 'reminders',
     description:
       'Create a reminder for the user at a specific UTC time. Optionally recurring — pass ' +
-      'recurrenceRule for a reminder that repeats; omit it (or pass "none") for a one-off.',
+      'recurrenceRule for a reminder that repeats; omit it (or pass "none") for a one-off. Set ' +
+      'callEscalationEnabled true when the user wants to be called if they miss it (e.g. "remind me ... ' +
+      'and call me if I don\'t see it") — escalationDelaySeconds controls how long it waits for the ' +
+      'reminder notification to be read before placing that call (default 60s).',
     risk: 'write',
     idempotent: false,
     args: z.object({
@@ -37,6 +40,8 @@ export function registerRemindersTools() {
       scheduledAtUtc: z.string().datetime({ offset: true }),
       timezone: z.string().min(1),
       recurrenceRule: z.enum(['none', 'daily', 'weekly', 'monthly']).optional(),
+      callEscalationEnabled: z.boolean().optional(),
+      escalationDelaySeconds: z.number().int().min(10).max(3600).optional(),
     }),
     async handler(ctx, args) {
       const reminder = await remindersService.create(ctx.userId, args);
@@ -75,6 +80,8 @@ export function registerRemindersTools() {
       timezone: z.string().min(1).optional(),
       recurrenceRule: z.enum(['none', 'daily', 'weekly', 'monthly']).optional(),
       status: z.enum(['scheduled', 'completed', 'cancelled']).optional(),
+      callEscalationEnabled: z.boolean().optional(),
+      escalationDelaySeconds: z.number().int().min(10).max(3600).optional(),
     }),
     async handler(ctx, args) {
       const { reminderId, ...updates } = args;

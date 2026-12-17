@@ -20,6 +20,12 @@ const callSchema = new Schema(
     callerIntent: { type: String, default: null },
     startedAt: { type: Date, default: () => new Date() },
     endedAt: { type: Date, default: null },
+    // 'assistant' is the normal inbound/outbound AI call-assistant conversation.
+    // 'reminder_escalation' is a system-placed call reading back a missed reminder
+    // (see reminder-escalation.worker.js) — the incoming/gather webhooks branch on
+    // this to skip the general conversation flow and run a short, fixed script instead.
+    purpose: { type: String, enum: ['assistant', 'reminder_escalation'], default: 'assistant' },
+    metadata: { type: Schema.Types.Mixed, default: {} },
   },
   { timestamps: true }
 );

@@ -82,6 +82,10 @@ export function occurrenceKeyFor(reminderId, scheduledAt) {
 async function cancelReminderJob(reminder) {
   const occurrenceKey = occurrenceKeyFor(reminder._id, reminder.scheduledAtUtc);
   await cancelScheduledJob(QUEUES.REMINDER, `rem-${occurrenceKey}`);
+  // A pending escalation call for this occurrence (see reminder.worker.js) must
+  // die with it too — otherwise completing/rescheduling/cancelling a reminder in
+  // the escalation window would still ring the user a few seconds later.
+  await cancelScheduledJob(QUEUES.REMINDER_ESCALATION, `rem-esc-${occurrenceKey}`);
   return occurrenceKey;
 }
 
@@ -308,6 +312,9 @@ export const remindersService = {
       recurrenceRule: input.recurrenceRule ?? 'none',
       status: 'scheduled',
       completedAt: null,
+      callEscalationEnabled: Boolean(input.callEscalationEnabled),
+      escalationDelaySeconds: input.escalationDelaySeconds || 60,
+      escalationStatus: 'none',
     });
 
     await scheduleReminderJob(reminder);
