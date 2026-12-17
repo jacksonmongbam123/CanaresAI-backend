@@ -72,26 +72,55 @@ function logSpecialistPlanCoverage(run, steps) {
   }
 }
 
+/**
+ * Every call site below that ends a run without a `finalAnswer` (thread
+ * missing, an interrupted step whose effect couldn't be confirmed, a
+ * timeout, or the model call itself erroring out) used to leave the chat
+ * thread with nothing at all — the run's failure and its real error were
+ * only ever visible on the Task history screen (AgentRun/AgentStep
+ * records), which reads independently of the chat thread. From the Chat
+ * tab it looked like the message had vanished with no explanation. This
+ * gives every non-completed run a short, honest stand-in reply so the
+ * person sees *something* in chat, and points them at Task history's
+ * execution details (which still carry the full `error` text) for the
+ * specifics, rather than repeating a raw provider error in the thread.
+ */
+function defaultFailureMessage(terminationReason, error) {
+  switch (terminationReason) {
+    case 'timeout':
+      return "This took longer than I'm allowed to run and had to stop partway through. You can try again — maybe with a narrower request — or check this run's execution details for what it had already done.";
+    case 'thread_missing':
+      return "I lost track of this conversation and couldn't continue. Please send your message again.";
+    case 'outcome_unknown':
+      return "Something was interrupted partway through, and I couldn't confirm whether it actually finished. Check this run's execution details before trying again, in case it already happened.";
+    case 'model_error':
+      return "I ran into a problem partway through and couldn't finish answering. You can try again, or check this run's execution details for what went wrong.";
+    default:
+      return `I wasn't able to finish this.${error ? ` (${error})` : ''} Check this run's execution details for what happened.`;
+  }
+}
+
 async function finalizeRun(run, { status, finalAnswer, terminationReason, error, tokensUsed, steps }) {
   if (steps) logSpecialistPlanCoverage(run, steps);
+  const effectiveFinalAnswer = finalAnswer ?? (status !== 'completed' ? defaultFailureMessage(terminationReason, error) : null);
   await AgentRunRepository.updateOne(
     { _id: String(run._id) },
     {
       status,
-      finalAnswer: finalAnswer ?? null,
+      finalAnswer: effectiveFinalAnswer,
       terminationReason: terminationReason ?? null,
       error: error ?? null,
       finishedAt: new Date(),
       ...(Number.isFinite(tokensUsed) ? { tokensUsed } : {}),
     }
   );
-  if (finalAnswer) {
+  if (effectiveFinalAnswer) {
     await AgentMessageRepository.create({
       threadId: String(run.threadId),
       userId: String(run.userId),
       runId: String(run._id),
       role: 'assistant',
-      content: finalAnswer,
+      content: effectiveFinalAnswer,
     });
   }
   const event = status === 'completed' ? SOCKET_EVENTS.AGENT_RUN_COMPLETED : SOCKET_EVENTS.AGENT_RUN_FAILED;
