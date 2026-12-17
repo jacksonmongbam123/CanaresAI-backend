@@ -11,6 +11,8 @@ export const updatePreferencesSchema = z.object({
   vibrationEnabled: z.boolean().optional(),
   quietHoursStart: z.string().nullable().optional(),
   quietHoursEnd: z.string().nullable().optional(),
+  morningBriefingEnabled: z.boolean().optional(),
+  morningBriefingTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use 24-hour HH:mm').optional(),
 });
 
 export const registerPushTokenSchema = z.object({

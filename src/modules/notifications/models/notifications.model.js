@@ -13,7 +13,18 @@ const notificationSchema = new Schema(
       // by a title/body substring match the way a reused type and a
       // similar-looking title could be — see reminders.tools.js /
       // reminders.service.js for where this is dispatched.
-      enum: ['reminder', 'reminder_created', 'document', 'ocr', 'call', 'calendar', 'system'],
+      // 'morning_briefing' is the once-a-day digest (see
+      // morning-briefing.worker.js) — its own type for the same reason.
+      enum: [
+        'reminder',
+        'reminder_created',
+        'document',
+        'ocr',
+        'call',
+        'calendar',
+        'system',
+        'morning_briefing',
+      ],
       required: true,
     },
     title: { type: String, required: true },
@@ -60,6 +71,14 @@ const notificationPreferenceSchema = new Schema(
     vibrationEnabled: { type: Boolean, default: true },
     quietHoursStart: { type: String, default: null },
     quietHoursEnd: { type: String, default: null },
+    // Daily digest of today's reminders/events/tasks (see
+    // morning-briefing.worker.js). Off by default — opt-in, like call
+    // escalation. Time is "HH:mm" in the user's own IANA timezone.
+    // LastSentDate ("YYYY-MM-DD", also in the user's own timezone) is how the
+    // poll avoids sending the same day's briefing twice.
+    morningBriefingEnabled: { type: Boolean, default: false },
+    morningBriefingTime: { type: String, default: '07:00' },
+    morningBriefingLastSentDate: { type: String, default: null },
   },
   { timestamps: true }
 );

@@ -38,6 +38,9 @@ export const notificationsService = {
         vibrationEnabled: true,
         quietHoursStart: null,
         quietHoursEnd: null,
+        morningBriefingEnabled: false,
+        morningBriefingTime: '07:00',
+        morningBriefingLastSentDate: null,
       });
     }
     return prefs;

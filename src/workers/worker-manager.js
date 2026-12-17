@@ -14,6 +14,7 @@ import { processEmbeddingJob } from './embedding.worker.js';
 import { processNotificationJob } from './notification.worker.js';
 import { processOcrJob } from './ocr.worker.js';
 import { checkUpcomingEventReminders } from './event-reminder.worker.js';
+import { checkMorningBriefings, MORNING_BRIEFING_POLL_MS } from './morning-briefing.worker.js';
 import { processReminderJob } from './reminder.worker.js';
 import { processReminderEscalationJob } from './reminder-escalation.worker.js';
 import { processWhatsappOutboundJob } from './whatsapp-outbound.worker.js';
@@ -21,6 +22,7 @@ import { processWhatsappOutboundJob } from './whatsapp-outbound.worker.js';
 const activeWorkers = [];
 const EVENT_REMINDER_POLL_MS = 60_000;
 let eventReminderInterval = null;
+let morningBriefingInterval = null;
 
 const WORKER_REGISTRY = [
   { queue: QUEUES.AI_CALL, concurrency: 4, handler: processCallAnalysisJob },
@@ -99,6 +101,22 @@ export async function startWorkers() {
       logger.error('Event reminder poll failed', { error: err instanceof Error ? err.message : String(err) });
     });
   }
+
+  // Same polling rationale as the event-reminder check above: which users
+  // are opted in, and at what local time, both change on their own schedule
+  // via a preferences update, so there's no single "next fire" instant to
+  // schedule a job against up front.
+  if (!morningBriefingInterval) {
+    morningBriefingInterval = setInterval(() => {
+      checkMorningBriefings().catch((err) => {
+        logger.error('Morning briefing poll failed', { error: err instanceof Error ? err.message : String(err) });
+      });
+    }, MORNING_BRIEFING_POLL_MS);
+    morningBriefingInterval.unref?.();
+    checkMorningBriefings().catch((err) => {
+      logger.error('Morning briefing poll failed', { error: err instanceof Error ? err.message : String(err) });
+    });
+  }
 }
 
 export async function stopWorkers() {
@@ -107,6 +125,10 @@ export async function stopWorkers() {
   if (eventReminderInterval) {
     clearInterval(eventReminderInterval);
     eventReminderInterval = null;
+  }
+  if (morningBriefingInterval) {
+    clearInterval(morningBriefingInterval);
+    morningBriefingInterval = null;
   }
 }
 
