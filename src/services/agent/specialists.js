@@ -23,7 +23,8 @@ export const SPECIALISTS = {
     id: 'documents',
     label: 'Documents',
     description:
-      "Searches and reads the user's uploaded documents, notes, and OCR results, and answers questions grounded in them.",
+      "Searches and reads the user's uploaded documents and notes, and separately the user's OCR jobs (a distinct feature for images uploaded through " +
+      'OCR specifically) — and answers questions grounded in whichever of those the request is actually about.',
   },
   reminders: {
     id: 'reminders',

@@ -11,7 +11,10 @@ export function registerOcrTools() {
   registerTool({
     name: 'ocr.list',
     specialist: 'documents',
-    description: "List the user's OCR jobs (uploaded images) with their status and extracted result, if any.",
+    description:
+      "List the user's OCR jobs — a separate feature from the Documents library, only for images uploaded specifically through OCR (receipts, scanned " +
+      'photos, etc). A PDF or Word file uploaded through Documents is never an OCR job and never appears here, however its text was extracted — look ' +
+      "it up with documents.get_info/documents.search instead. An empty list here says nothing about whether a document's text extraction succeeded.",
     risk: 'read',
     idempotent: true,
     args: z.object({}),

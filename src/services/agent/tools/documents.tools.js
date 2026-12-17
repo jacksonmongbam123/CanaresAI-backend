@@ -30,7 +30,11 @@ export function registerDocumentsTools() {
     name: 'documents.get_info',
     specialist: 'documents',
     description:
-      "Retrieve metadata and status for one of the user's documents by id — name, processing status, page count, and whether analysis has completed. Use documents.summarize for the actual summary content.",
+      "Retrieve metadata and status for one of the user's documents by id — name, processing status, page count, and whether analysis has completed. " +
+      "A status of 'completed' means its text WAS already extracted and indexed, even if pageCount came from this tool alone and no summary exists yet " +
+      '(a summary can fail independently — see documents.summarize). This tool never returns the document\'s actual content. To find, quote, or answer ' +
+      "anything about what's inside a document (a section, a clause, a figure, any specific wording), call documents.search or documents.ask on it — " +
+      "do not conclude from this tool alone that nothing was extracted, and never confuse this with ocr.* (a separate feature for images uploaded through OCR, not for documents in this library).",
     risk: 'read',
     idempotent: true,
     args: z.object({ documentId: z.string().min(1) }),
@@ -54,7 +58,10 @@ export function registerDocumentsTools() {
   registerTool({
     name: 'documents.summarize',
     specialist: 'documents',
-    description: "Get the stored summary, key topics, entities and action items for one of the user's documents by id.",
+    description:
+      "Get the stored auto-generated summary, key topics, entities and action items for one of the user's documents by id. " +
+      "This summary is best-effort and can be missing even for a fully-extracted, fully-searchable document — 'no summary yet' is not " +
+      'evidence that extraction failed. For a specific section, clause, figure or wording, use documents.search or documents.ask instead.',
     risk: 'read',
     idempotent: true,
     taintSource: true,
@@ -72,7 +79,10 @@ export function registerDocumentsTools() {
     name: 'documents.search',
     specialist: 'documents',
     description:
-      'Search across one or more of the user\'s documents for passages relevant to a query. Returns the best-matching excerpts with document name, page and a relevance score — the same retrieval document chat uses.',
+      'The tool to use whenever you need to find, quote, or check for specific content inside one or more of the user\'s documents — a section number, ' +
+      'a clause, a figure, a name, any particular wording. Searches the already-extracted, indexed text and returns the best-matching excerpts with ' +
+      'document name, page and a relevance score — the same retrieval document chat uses. Call this (or documents.ask) before concluding a document ' +
+      "has no usable text; documents.list/get_info/summarize only report metadata, never the document's actual content.",
     risk: 'read',
     idempotent: true,
     taintSource: true,
