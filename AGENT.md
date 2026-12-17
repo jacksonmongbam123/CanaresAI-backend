@@ -90,6 +90,16 @@ tool also now declares a `specialist` (Task 5, see below) — shown as its own c
 | `reminders.list` | reminders | read | `remindersService.list` | `{}` | `Reminder[]` |
 | `reminders.create` | reminders | write | `remindersService.create` | `{title, scheduledAtUtc, timezone}` | `{id, title, scheduledAtUtc, status}` |
 | `reminders.update` | reminders | write | `remindersService.update` | `{reminderId, title?, scheduledAtUtc?, timezone?, recurrenceRule?, status?('scheduled'\|'completed'\|'cancelled')}` | `{id, title, scheduledAtUtc, status}` |
+
+`reminders.create` (and `reminders.update` when it reschedules) also dispatch a one-time
+`reminder_created` notification (best-effort, same as the Google Calendar mirror above — a
+dispatch failure never blocks the reminder itself). Its `metadata` carries `{reminderId, title,
+scheduledAtUtc, timezone, recurrenceRule}`; the frontend's push listener reads this to also open
+the device's own Clock app and set a real native alarm, whether the reminder was created from the
+app's UI or by this agent. This is a distinct notification type from `reminder` (which still means
+only "this reminder is now due"), so it can never be miscounted as one by a title/body match.
+Note: `reminders.create`'s own schema above has no `recurrenceRule` — an agent-created reminder
+cannot start out recurring; use `reminders.update` right after to add one if needed.
 | `reminders.complete` | reminders | write | `remindersService.complete` | `{reminderId}` | `{id, title, status:'completed'}` |
 | `reminders.delete` | reminders | **sensitive** | `remindersService.delete` | `{reminderId}` | `{deleted: true, reminderId}` |
 | `ocr.list` | documents | read | `ocrService.listJobs` | `{}` | `OcrJob[]` (`id, originalName, status, reviewStatus, hasResult`) |

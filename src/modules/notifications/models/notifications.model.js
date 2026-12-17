@@ -5,7 +5,15 @@ const notificationSchema = new Schema(
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     type: {
       type: String,
-      enum: ['reminder', 'document', 'ocr', 'call', 'calendar', 'system'],
+      // 'reminder_created' fires once, right when a reminder is scheduled (any
+      // source — the app's own UI or the AI agent), carrying the native-alarm
+      // metadata the frontend needs to open the device's own Clock app. It is
+      // deliberately its own type rather than reusing 'reminder' (which still
+      // means only "a reminder is now due") so the two can never be confused
+      // by a title/body substring match the way a reused type and a
+      // similar-looking title could be — see reminders.tools.js /
+      // reminders.service.js for where this is dispatched.
+      enum: ['reminder', 'reminder_created', 'document', 'ocr', 'call', 'calendar', 'system'],
       required: true,
     },
     title: { type: String, required: true },

@@ -147,6 +147,48 @@ describe('reminders', () => {
     assert.ok(mail, 'notification email was sent');
   });
 
+  it('asks the device to set a native alarm when a reminder is created, and again when it is rescheduled', async () => {
+    const user = await h.newUser();
+    const nativeAlarmNotices = async () =>
+      (await h.api('GET', '/notifications', { token: user.token })).data.notifications.filter(
+        (n) => n.type === 'reminder_created'
+      );
+
+    const scheduledAtUtc = new Date(Date.now() + 3_600_000).toISOString();
+    const created = await h.api('POST', '/reminders', {
+      token: user.token,
+      body: { title: 'Call Ramji', scheduledAtUtc, timezone: 'Asia/Kolkata' },
+    });
+    assert.equal(created.status, 201);
+
+    const afterCreate = await nativeAlarmNotices();
+    assert.equal(afterCreate.length, 1, 'one native-alarm notice right after creation');
+    assert.equal(afterCreate[0].metadata.reminderId, created.data._id);
+    assert.equal(afterCreate[0].metadata.title, 'Call Ramji');
+    assert.equal(afterCreate[0].metadata.scheduledAtUtc, new Date(scheduledAtUtc).toISOString());
+    assert.equal(afterCreate[0].metadata.timezone, 'Asia/Kolkata');
+    assert.equal(afterCreate[0].metadata.recurrenceRule, 'none');
+    // Must stay distinct from the "it's now due" notification type, or a
+    // title/body match could double-count one reminder as two notices.
+    assert.equal((await reminderNotices(user.token, 'Call Ramji')).length, 0);
+
+    const rescheduledAt = new Date(Date.now() + 7_200_000).toISOString();
+    const moved = await h.api('PUT', `/reminders/${created.data._id}`, {
+      token: user.token,
+      body: { scheduledAtUtc: rescheduledAt },
+    });
+    assert.equal(moved.status, 200);
+
+    const afterReschedule = await nativeAlarmNotices();
+    assert.equal(afterReschedule.length, 2, 'rescheduling asks for a fresh native alarm too');
+    assert.equal(afterReschedule[0].metadata.scheduledAtUtc, new Date(rescheduledAt).toISOString());
+
+    // A no-op update (nothing about the schedule changed) must not nag the
+    // device with another alarm request.
+    await h.api('PUT', `/reminders/${created.data._id}`, { token: user.token, body: { title: 'Call Ramji today' } });
+    assert.equal((await nativeAlarmNotices()).length, 2, 'an unrelated edit does not request another native alarm');
+  });
+
   it('does not fire a reminder that was completed first', async () => {
     const user = await h.newUser();
     const created = await h.api('POST', '/reminders', {

@@ -4,6 +4,7 @@ import { QUEUES } from '../../../constants/events.js';
 import { cancelScheduledJob, enqueueJob } from '../../../queues/producers/job.producer.js';
 import { aiGateway } from '../../../services/ai/ai.gateway.js';
 import { calendarAdapter } from '../../../services/calendar/calendar.adapter.js';
+import { notificationService } from '../../../services/email/notification.service.js';
 import { logger } from '../../../utils/logger.js';
 import { getGoogleAccessToken } from '../../calendar/services/calendar.service.js';
 import { UserRepository } from '../../auth/auth.repository.js';
@@ -166,6 +167,46 @@ async function mirrorReminderToGoogle(userId, reminder) {
   }
 }
 
+/**
+ * Tells the user's device(s) to open their own Clock app and set a real
+ * system alarm for this reminder — the frontend's push listener reads
+ * `metadata` to launch Android's ACTION_SET_ALARM intent (see
+ * NotificationAlerts.tsx / nativeAlarm.ts in the frontend repo). Fires once,
+ * right when the reminder is scheduled (from the app's own "New reminder"
+ * screen or from the agent's reminders.create/update tool) — not at the
+ * reminder's due time, which is the pre-existing 'reminder' notification
+ * fired by fire-reminder's worker and is left completely unchanged by this.
+ *
+ * Best-effort, same reasoning as mirrorReminderToGoogle above: a user with no
+ * registered device, or any dispatch failure, must never cost them the
+ * reminder itself — this only ever adds a nice-to-have, native-feeling
+ * confirmation step on top of the reminder that already exists regardless.
+ */
+async function requestNativeAlarm(userId, reminder) {
+  try {
+    await notificationService.dispatch({
+      userId,
+      type: 'reminder_created',
+      title: 'Reminder scheduled',
+      body: `"${reminder.title}" — opening your phone's alarm clock to confirm it.`,
+      idempotencyKey: `rem-native-alarm:${reminder._id}:${reminder.scheduledAtUtc}`,
+      metadata: {
+        reminderId: String(reminder._id),
+        title: reminder.title,
+        scheduledAtUtc: reminder.scheduledAtUtc,
+        timezone: reminder.timezone,
+        recurrenceRule: reminder.recurrenceRule,
+      },
+    });
+  } catch (err) {
+    logger.warn('Failed to dispatch native-alarm notification for reminder', {
+      userId,
+      reminderId: String(reminder._id),
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 async function updateMirroredReminder(userId, reminder) {
   if (!reminder?.googleEventId) return;
   try {
@@ -269,6 +310,11 @@ export const remindersService = {
     // Mirror into Google Calendar so the reminder is visible on the user's
     // other devices, not only inside this app.
     const mirror = await mirrorReminderToGoogle(userId, reminder);
+
+    // Ask the device to also set a real native alarm — whether this reminder
+    // came from the app's own clock picker or the AI agent/voice assistant.
+    await requestNativeAlarm(userId, mirror.reminder ?? reminder);
+
     return {
       ...(mirror.reminder ?? reminder),
       mirroredToGoogle: mirror.mirrored,
@@ -318,6 +364,13 @@ export const remindersService = {
         // No mirror yet (created before mirroring existed, or Google was
         // unreachable at the time) — this is the chance to make one.
         await mirrorReminderToGoogle(userId, updated);
+      }
+      // A reschedule needs a fresh native alarm too — there is no stored
+      // handle back to whatever alarm the Clock app created last time (it
+      // hands back no id), so this intentionally asks the device to add a
+      // new one rather than trying to edit one that cannot be found again.
+      if (rescheduled) {
+        await requestNativeAlarm(userId, updated);
       }
     } else {
       // Cancelled or completed reminders should not linger on the calendar.
