@@ -13,7 +13,8 @@ import { isRetryableAiError, retryDelayMs } from './gemini.adapter.js';
  *
  * Scope: only the text/tool-calling paths used by the agent loop
  * (generateWithTools, generateText, generateStructuredOutput) are implemented
- * here. Embeddings, audio transcription and TTS always stay on Gemini — see
+ * here. generateText and generateStructuredOutput also accept images
+ * (`options.inlineParts`), which they send to GROQ_VISION_MODEL. Embeddings, audio transcription and TTS always stay on Gemini — see
  * ai.gateway.js — because Groq's free tier does not offer a drop-in
  * equivalent for those.
  */
@@ -101,6 +102,31 @@ async function callGroq(body, { timeoutMs, requestId } = {}) {
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/**
+ * The user message for a request that carries files. Groq's vision models take
+ * images the OpenAI way — an `image_url` part holding a base64 data URL next to
+ * the text part — and take nothing else: a PDF or any other non-image part is
+ * refused here, by name, rather than silently dropped. Dropping it is what made
+ * a text-only model answer an image upload with "please share the file".
+ */
+function userContentWithFiles(input, inlineParts) {
+  const unsupported = inlineParts.find((p) => !String(p.mimeType || '').startsWith('image/'));
+  if (unsupported) {
+    throw new AppError(
+      422,
+      ERROR_CODES.AI_PROVIDER_ERROR,
+      `Groq can read images only, not ${unsupported.mimeType || 'this file type'}.`
+    );
+  }
+  return [
+    { type: 'text', text: input },
+    ...inlineParts.map((p) => ({
+      type: 'image_url',
+      image_url: { url: `data:${p.mimeType};base64,${p.data}` },
+    })),
+  ];
 }
 
 /** Gemini `contents` (role: user/model/function, parts: text|functionCall|functionResponse)
@@ -279,13 +305,15 @@ export const groqAdapter = {
 
   async generateText(input, options = {}) {
     const start = Date.now();
-    const model = options.model || env.GROQ_MODEL;
+    const hasFiles = Boolean(options.inlineParts?.length);
+    // A request with an image goes to the vision model; the default model is text-only.
+    const model = options.model || (hasFiles ? env.GROQ_VISION_MODEL : env.GROQ_MODEL);
     const messages = [];
     if (options.systemInstruction) {
       const sysText = (options.systemInstruction.parts ?? []).map((p) => p.text ?? '').join('\n');
       if (sysText.trim()) messages.push({ role: 'system', content: sysText });
     }
-    messages.push({ role: 'user', content: input });
+    messages.push({ role: 'user', content: hasFiles ? userContentWithFiles(input, options.inlineParts) : input });
 
     try {
       const response = await withRetry('generateText', () =>
@@ -305,6 +333,7 @@ export const groqAdapter = {
 
       return { output: text, provider: 'groq', model, latencyMs, estimatedTokens };
     } catch (err) {
+      if (err instanceof AppError) throw err;
       const msg = err instanceof Error ? err.message : String(err);
       logger.error('Groq generateText error', { error: msg, model, requestId: options.requestId });
       throw new AppError(502, ERROR_CODES.AI_PROVIDER_ERROR, `AI generation failed: ${msg}`);
@@ -313,7 +342,8 @@ export const groqAdapter = {
 
   async generateStructuredOutput(schema, input, options = {}) {
     const start = Date.now();
-    const model = options.model || env.GROQ_MODEL;
+    const hasFiles = Boolean(options.inlineParts?.length);
+    const model = options.model || (hasFiles ? env.GROQ_VISION_MODEL : env.GROQ_MODEL);
     const schemaHint = `Respond with ONLY valid JSON matching this JSON Schema, no commentary, no markdown fences:\n${JSON.stringify(
       schema
     )}`;
@@ -323,7 +353,7 @@ export const groqAdapter = {
       sysParts.unshift((options.systemInstruction.parts ?? []).map((p) => p.text ?? '').join('\n'));
     }
     messages.push({ role: 'system', content: sysParts.filter(Boolean).join('\n\n') });
-    messages.push({ role: 'user', content: input });
+    messages.push({ role: 'user', content: hasFiles ? userContentWithFiles(input, options.inlineParts) : input });
 
     try {
       const response = await withRetry('generateStructuredOutput', () =>
@@ -347,6 +377,7 @@ export const groqAdapter = {
 
       return { output: parsed, provider: 'groq', model, latencyMs, estimatedTokens };
     } catch (err) {
+      if (err instanceof AppError) throw err;
       const msg = err instanceof Error ? err.message : String(err);
       logger.error('Groq generateStructuredOutput error', { error: msg, model, requestId: options.requestId });
       throw new AppError(502, ERROR_CODES.AI_PROVIDER_ERROR, `Structured AI generation failed: ${msg}`);

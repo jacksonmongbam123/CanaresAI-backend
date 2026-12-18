@@ -36,6 +36,11 @@ const envSchema = z.object({
   AI_PROVIDER: z.enum(['gemini', 'groq']).default('gemini'),
   GROQ_API_KEY: optionalString,
   GROQ_MODEL: z.string().trim().default('llama-3.3-70b-versatile'),
+  // The Groq model used when a request carries an image (document/OCR extraction).
+  // GROQ_MODEL above is text-only: sent an image it either errors or, worse, answers
+  // as though no file had been attached. Groq renames its vision models from time to
+  // time — see https://console.groq.com/docs/vision — hence a variable, not a constant.
+  GROQ_VISION_MODEL: z.string().trim().default('qwen/qwen3.8-27b'),
   // OpenAI-compatible base URL; overridable so tests can point it at a local stand-in.
   GROQ_BASE_URL: z.string().trim().default('https://api.groq.com/openai/v1'),
   // Web search (web.search tool, 'web' specialist) — Tavily's free tier (1,000

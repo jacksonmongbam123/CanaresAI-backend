@@ -28,6 +28,56 @@ const documentAnalysisSchema = {
 
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
+/**
+ * What a model is asked when it is handed a file with no text layer of its own.
+ *
+ * A scanned PDF only needs its text read out. A picture needs more than that: the
+ * question that follows an image upload is usually "what is this?", and a photo of
+ * a part, a site or a product may hold no text at all — asked only to "extract all
+ * readable text", the model has nothing to return and the upload fails or stores an
+ * empty answer. So an image is described first and transcribed second, under two
+ * fixed labels the assistant can quote from later.
+ */
+const SCAN_READ_PROMPT =
+  'Extract all readable text, headings, and tables cleanly from this file. Preserve page breaks if discernible.';
+
+const IMAGE_READ_PROMPT = [
+  'Read this image for someone who cannot see it and will be asked questions about it later.',
+  'Answer in exactly two labelled parts.',
+  '',
+  'WHAT IT SHOWS: Say plainly what the picture is — the kind of image (photo, screenshot, receipt, invoice, label, drawing, chart, handwritten note) and what is in it: the objects, people, setting, colours, and any brand, product or model names you can make out. Be specific; name the thing rather than calling it "an object" or "a device". Mention anything that looks damaged, unusual or important.',
+  '',
+  'TEXT IN THE IMAGE: Copy out every piece of visible text exactly as written, top to bottom, keeping numbers, units, dates, codes and table rows intact. If there is no text at all, write "None".',
+].join('\n');
+
+/**
+ * True when a model's "extraction" is not about the file at all but a request to be
+ * sent one — what a model says when the file never reached it. Cheap insurance: file
+ * routing (ai.gateway.js) is what stops this happening, but if it ever does again the
+ * document must end up failed, with a reason, not "completed" with this stored as its
+ * contents for the assistant to read back to the user as though it were the file.
+ *
+ * Kept deliberately narrow, so a real file is not thrown away for containing such a
+ * sentence: only a short reply is ever judged (a non-answer is a line or two; a real
+ * extraction rarely is), and never one that follows the labelled format an image
+ * reading is asked for.
+ */
+function looksLikeNoFileReply(text) {
+  const reply = String(text || '').trim();
+  if (!reply || reply.length > 500) return false;
+  if (/WHAT IT SHOWS\s*:/i.test(reply)) return false;
+  const lower = reply.toLowerCase();
+  // "Please send the document" is also what a scanned letter might say; it only
+  // counts when the reply is talking about its own job of reading the file.
+  const aboutItsOwnTask = /\b(extract|transcrib|analy[sz]e|process|read it|help you|i can|i'll|i will|me to)\b/.test(lower);
+  return (
+    (aboutItsOwnTask &&
+      /(please|kindly)\s+(upload|provide|share|attach|send)\b.{0,60}\b(file|image|document|photo|picture)/.test(lower)) ||
+    /(\bno\b|\bnot\b|n't\b).{0,40}\b(file|image|document|attachment)s?\b.{0,40}\b(attached|provided|included|shared|uploaded)/.test(lower) ||
+    /(can't|cannot|unable to|n't)\s+(see|view|access|open)\b.{0,40}\b(file|image|document|attachment)/.test(lower)
+  );
+}
+
 /** Word files are zip archives; the text is read directly because the AI model does not accept .docx input. */
 async function extractDocxText(buffer) {
   const zip = await JSZip.loadAsync(buffer);
@@ -94,17 +144,22 @@ export async function processDocumentJob(data) {
     }
 
     if (!String(fullText || '').trim() && !doc.mimeType.startsWith('text/') && doc.mimeType !== DOCX_MIME && doc.mimeType !== 'application/json') {
-      extractionMethod = 'gemini_multimodal_extract';
-      const extractRes = await aiGateway.generateText(
-        'Extract all readable text, headings, and tables cleanly from this file. Preserve page breaks if discernible.',
-        {
-          userId,
-          requestId,
-          operation: 'worker.documentExtract',
-          inlineParts: [{ mimeType: doc.mimeType, data: buffer.toString('base64') }],
-        }
-      );
+      const isImage = doc.mimeType.startsWith('image/');
+      // The gateway sends this to a provider that can actually read the file
+      // (see fileReaders in ai.gateway.js), whichever AI_PROVIDER is set.
+      const extractRes = await aiGateway.generateText(isImage ? IMAGE_READ_PROMPT : SCAN_READ_PROMPT, {
+        userId,
+        requestId,
+        operation: 'worker.documentExtract',
+        inlineParts: [{ mimeType: doc.mimeType, data: buffer.toString('base64') }],
+      });
+      extractionMethod = `${extractRes.provider}_${isImage ? 'image_read' : 'multimodal_extract'}`;
       fullText = extractRes.output;
+      if (looksLikeNoFileReply(fullText)) {
+        throw new Error(
+          `The AI model (${extractRes.provider}) replied as though no file was attached, so nothing was read from it`
+        );
+      }
     }
 
     if (!String(fullText || '').trim()) {

@@ -172,9 +172,9 @@ async function mirrorReminderToGoogle(userId, reminder) {
 }
 
 /**
- * Tells the user's device(s) to open their own Clock app and set a real
- * system alarm for this reminder — the frontend's push listener reads
- * `metadata` to launch Android's ACTION_SET_ALARM intent (see
+ * Tells the user's device(s) to set a real system alarm for this reminder in
+ * their own Clock app — the frontend's push listener reads `metadata` and
+ * sends Android's ACTION_SET_ALARM intent (see
  * NotificationAlerts.tsx / nativeAlarm.ts in the frontend repo). Fires once,
  * right when the reminder is scheduled (from the app's own "New reminder"
  * screen or from the agent's reminders.create/update tool) — not at the
@@ -192,7 +192,10 @@ async function requestNativeAlarm(userId, reminder) {
       userId,
       type: 'reminder_created',
       title: 'Reminder scheduled',
-      body: `"${reminder.title}" — opening your phone's alarm clock to confirm it.`,
+      // The app sets the phone alarm quietly now (no Clock app taking over the
+      // screen), and only once the reminder is within a day of being due — so
+      // this says only what is always true.
+      body: `"${reminder.title}" is scheduled.`,
       idempotencyKey: `rem-native-alarm:${reminder._id}:${reminder.scheduledAtUtc}`,
       metadata: {
         reminderId: String(reminder._id),
