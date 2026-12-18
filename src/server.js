@@ -3,6 +3,7 @@ import { connectDatabase, disconnectDatabase } from '../config/database.js';
 import { env } from '../config/env.js';
 import { connectRedis, disconnectRedis } from '../config/redis.js';
 import { createBackendApp } from './app.js';
+import { repairNullUserPhones } from './modules/auth/services/auth.service.js';
 import { repairNullWhatsappPhones } from './modules/whatsapp/services/whatsapp-link.service.js';
 import { initSocketServer } from './sockets/index.js';
 import { initRelayWebSocketServer } from './sockets/relay.ws.js';
@@ -21,6 +22,17 @@ async function bootstrap() {
     await repairNullWhatsappPhones();
   } catch (err) {
     logger.error('Failed to repair WhatsappLink null-phone documents on startup', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+
+  // The same repair for user accounts: a stored `phoneNumber: null` on the
+  // first email sign-up is what made every later sign-up fail as a
+  // "duplicate". Never fatal, for the same reason as above.
+  try {
+    await repairNullUserPhones();
+  } catch (err) {
+    logger.error('Failed to repair user null-phoneNumber documents on startup', {
       error: err instanceof Error ? err.message : String(err),
     });
   }

@@ -10,7 +10,17 @@ const userSchema = new Schema(
     emailVerified: { type: Boolean, default: false },
     // Set once a person signs in/up with phone OTP instead of email+password.
     // sparse so the unique index ignores the many users who have no phone on file.
-    phoneNumber: { type: String, default: null, trim: true, index: true, unique: true, sparse: true },
+    //
+    // Deliberately NO `default: null`: a sparse index only skips a document in
+    // which the field is missing altogether. A document holding an explicit
+    // `null` is indexed like any other value, and a unique index allows only
+    // one of them. With a default of null every email sign-up stored
+    // `phoneNumber: null`, so the first one succeeded and every one after it
+    // was refused by Mongo as a duplicate ("A record with the same unique value
+    // already exists") — for an email address nobody had ever registered.
+    // The field must simply be absent until a phone number is verified;
+    // repairNullUserPhones (auth.service.js) removes the nulls already stored.
+    phoneNumber: { type: String, trim: true, index: true, unique: true, sparse: true },
     phoneVerified: { type: Boolean, default: false },
     timezone: { type: String, default: 'UTC' },
     locale: { type: String, default: 'en-US' },

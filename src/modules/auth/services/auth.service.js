@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import mongoose from 'mongoose';
+import { isMongoConnected } from '../../../../config/database.js';
 import { env } from '../../../../config/env.js';
 import { AppError, ERROR_CODES } from '../../../constants/errors.js';
 import { auditService } from '../../../services/audit/audit.service.js';
@@ -43,6 +45,34 @@ function sanitizeUser(user) {
  *  schema; this placeholder is never sent mail (emailEnabled is set to
  *  false for these accounts) and follows the same throwaway-address
  *  convention users.service.js already uses for deleted accounts. */
+/**
+ * One-time-per-boot self-heal for accounts created while the User model gave
+ * `phoneNumber` a default of null (see auth.model.js): the field is removed
+ * from every user that holds an explicit null, so the sparse unique index
+ * stops counting them and email sign-up works again for everyone after the
+ * first. Safe to run on every startup — once the nulls are gone it matches
+ * nothing. On MongoDB it matches only a stored null (`$type: 'null'`), never a
+ * user who simply has no phone, and leaves `updatedAt` alone, so a restart
+ * does not appear to modify every account.
+ */
+export async function repairNullUserPhones() {
+  let count = 0;
+  if (isMongoConnected()) {
+    const result = await UserRepository.mongooseModel.updateMany(
+      { phoneNumber: mongoose.trusted({ $type: 'null' }) },
+      { $unset: { phoneNumber: '' } },
+      { timestamps: false }
+    );
+    count = result.modifiedCount ?? 0;
+  } else {
+    count = await UserRepository.updateMany({ phoneNumber: null }, { $unset: { phoneNumber: '' } });
+  }
+  if (count > 0) {
+    logger.info('Removed an explicit null phoneNumber from user accounts', { count });
+  }
+  return count;
+}
+
 function syntheticEmailForPhone(phoneNumber) {
   const digits = phoneNumber.replace(/[^0-9]/g, '');
   return `phone-${digits}@phone.canaresai.local`;
