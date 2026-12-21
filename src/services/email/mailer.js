@@ -15,6 +15,13 @@ function getTransporter() {
       port: env.SMTP_PORT,
       secure: env.SMTP_PORT === 465,
       ...(env.SMTP_USER ? { auth: { user: env.SMTP_USER, pass: env.SMTP_PASS } } : {}),
+      // Nodemailer has no timeout by default, so a blocked port or a wrong
+      // host hangs the TCP connect for minutes instead of failing fast —
+      // these cap each phase at 15s so a bad SMTP config errors out quickly
+      // (and debug-smtp returns a real reason) instead of spinning forever.
+      connectionTimeout: 15_000,
+      greetingTimeout: 15_000,
+      socketTimeout: 15_000,
     });
   }
   return transporter;
