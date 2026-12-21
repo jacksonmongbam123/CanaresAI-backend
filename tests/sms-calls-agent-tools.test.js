@@ -34,6 +34,16 @@ async function finishedRun(token, runId) {
   }, 8000);
 }
 
+async function runSingleTool(token, message, toolName, args) {
+  h.gemini.scriptTools([{ functionCalls: [{ name: toolName, args }] }, { text: 'Done.' }]);
+  const createRes = await h.api('POST', '/agent/runs', { token, body: { message } });
+  assert.equal(createRes.status, 202, JSON.stringify(createRes.data));
+  const finished = await finishedRun(token, createRes.data.runId);
+  const steps = (await h.api('GET', `/agent/runs/${createRes.data.runId}/steps`, { token })).data.steps;
+  const toolStep = steps.find((s) => s.type === 'tool_call' && s.toolName === toolName);
+  return { finished, toolStep, steps };
+}
+
 describe('agent tool registry: sms.list / sms.send / calls.place_call', () => {
   it('registers all three with the right risk and idempotency', async () => {
     const user = await h.newUser();
@@ -126,11 +136,12 @@ describe('agent tool: contacts.list', () => {
     assert.equal(created.status, 201, JSON.stringify(created.data));
     const contactId = created.data._id;
 
-    // The model looks the name up via contacts.list, then dials by contactId — exactly
-    // the two-step flow the tool descriptions on calls.place_call/sms.send/whatsapp.send_message
+    // The model looks the name up via contacts.list (passing the name as `query`, the
+    // new required flow — see below), then dials by contactId — exactly the two-step
+    // flow the tool descriptions on calls.place_call/sms.send/whatsapp.send_message
     // now ask for instead of asking the user for a raw phone number.
     h.gemini.scriptTools([
-      { functionCalls: [{ name: 'contacts.list', args: {} }] },
+      { functionCalls: [{ name: 'contacts.list', args: { query: 'bikramsingha' } }] },
       { functionCalls: [{ name: 'calls.place_call', args: { contactId } }] },
       { text: 'Calling Bikram now.' },
     ]);
@@ -146,10 +157,45 @@ describe('agent tool: contacts.list', () => {
     const steps = (await h.api('GET', `/agent/runs/${run.data.runId}/steps`, { token: user.token })).data.steps;
     const listStep = steps.find((s) => s.type === 'tool_call' && s.toolName === 'contacts.list');
     assert.equal(listStep.status, 'succeeded');
-    assert.ok(listStep.resultSummary.includes('1'), 'expected contacts.list to report the one saved contact');
+    assert.ok(listStep.resultSummary.includes('1'), 'expected contacts.list to report the one matching contact');
+    assert.equal(listStep.resultPayload.contacts.length, 1);
+    assert.equal(listStep.resultPayload.contacts[0].id, contactId);
 
     const approvals = await h.api('GET', '/agent/approvals?status=pending', { token: user.token });
     const approval = approvals.data.approvals.find((a) => a.toolName === 'calls.place_call');
     assert.ok(approval, 'expected a pending approval for calls.place_call');
+  });
+
+  it('caps and filters results instead of dumping a huge contact list back to the model (the Groq 413 regression)', async () => {
+    // A real account hit exactly this: 200 synced contacts, contacts.list returning
+    // all of them in one tool result, and the next model call failing with
+    // "Request too large ... Limit 8000, Requested 8069" — the agent could not even
+    // report the failure usefully because the blow-up happened on the *next* turn's
+    // request. This pins the fix: contacts.list must filter server-side by `query`
+    // and cap what comes back, never return the whole list unbounded.
+    const user = await h.newUser();
+    const names = ['Kamika Rao', 'Kamika Shetty', ...Array.from({ length: 198 }, (_, i) => `Contact Number ${i}`)];
+    for (const name of names) {
+      const res = await h.api('POST', '/calls/contacts', {
+        token: user.token,
+        body: { name, phoneNumber: `+9170000${String(names.indexOf(name)).padStart(5, '0')}` },
+      });
+      assert.equal(res.status, 201, JSON.stringify(res.data));
+    }
+
+    const { finished, toolStep } = await runSingleTool(user.token, 'Call kamika', 'contacts.list', { query: 'kamika' });
+    assert.equal(finished.status, 'completed');
+    assert.equal(toolStep.status, 'succeeded');
+    assert.equal(toolStep.resultPayload.totalSavedContacts, 200);
+    assert.equal(toolStep.resultPayload.totalMatched, 2, 'only the two Kamika contacts should match the query');
+    assert.equal(toolStep.resultPayload.contacts.length, 2);
+    assert.ok(toolStep.resultPayload.contacts.every((c) => /kamika/i.test(c.name)));
+
+    // No query at all (or one that matches broadly) must still never return more than
+    // the hard cap, however many contacts the account actually has.
+    const { toolStep: uncapped } = await runSingleTool(user.token, 'List my contacts', 'contacts.list', {});
+    assert.equal(uncapped.status, 'succeeded');
+    assert.ok(uncapped.resultPayload.contacts.length <= 15, 'contacts.list must never return more than its hard cap');
+    assert.equal(uncapped.resultPayload.truncated, true);
   });
 });
