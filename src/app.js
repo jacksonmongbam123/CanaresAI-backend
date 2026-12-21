@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import { isMongoConnected } from '../config/database.js';
 import { env } from '../config/env.js';
 import { isRedisReady } from '../config/redis.js';
+import { isMailConfigured } from './services/email/mailer.js';
 import { AppError, ERROR_CODES } from './constants/errors.js';
 import { correlationIdMiddleware } from './middleware/correlationId.js';
 import { errorHandler } from './middleware/errorHandler.js';
@@ -103,7 +104,7 @@ export function createBackendApp() {
             (process.env.GEMINI_API_KEY || env.GEMINI_API_KEY) !== 'MY_GEMINI_API_KEY'
         ),
         s3Configured: env.HAS_S3,
-        emailConfigured: env.HAS_SMTP,
+        emailConfigured: isMailConfigured(),
         whatsappConfigured: env.HAS_WHATSAPP,
       },
     });

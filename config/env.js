@@ -109,6 +109,11 @@ const envSchema = z.object({
   // Query-param key gating the GET /auth/debug-smtp diagnostic route below.
   // Unset (the default) disables the route entirely.
   SMTP_DEBUG_KEY: optionalString,
+  // Resend (https://resend.com) sends mail over its HTTPS API instead of a raw
+  // SMTP socket, so it isn't affected by Render blocking outbound SMTP ports
+  // on free web services. Preferred over SMTP_HOST above when both are set —
+  // reuses SMTP_FROM as the "from" address either way.
+  RESEND_API_KEY: optionalString,
   // Razorpay payments (subscriptions). Test keys start with rzp_test_, live keys with rzp_live_.
   RAZORPAY_KEY_ID: optionalString,
   RAZORPAY_KEY_SECRET: optionalString,
@@ -166,6 +171,7 @@ export const env = {
     raw.STORAGE_PROVIDER === 's3' && raw.S3_BUCKET && raw.S3_ACCESS_KEY_ID && raw.S3_SECRET_ACCESS_KEY
   ),
   HAS_SMTP: Boolean(raw.SMTP_HOST && raw.SMTP_FROM),
+  HAS_RESEND: Boolean(raw.RESEND_API_KEY && raw.SMTP_FROM),
   HAS_RAZORPAY: Boolean(raw.RAZORPAY_KEY_ID && raw.RAZORPAY_KEY_SECRET),
   HAS_WHATSAPP: Boolean(raw.WHATSAPP_ACCESS_TOKEN && raw.WHATSAPP_PHONE_NUMBER_ID),
   HAS_TWILIO: Boolean(raw.TWILIO_ACCOUNT_SID && raw.TWILIO_AUTH_TOKEN),
