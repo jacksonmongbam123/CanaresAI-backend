@@ -53,13 +53,23 @@ describe('platform', () => {
 });
 
 describe('auth and accounts', () => {
-  it('makes the first account an admin and emails the verification code', async () => {
+  it('makes the first account an admin', async () => {
     assert.equal(admin.status, 201);
     assert.equal(admin.role, 'admin');
-    const mail = await waitFor(() => h.smtp.messages.find((m) => m.to.includes(admin.email)));
+  });
+
+  // register() itself no longer emails a code — the frontend always lands a
+  // fresh sign-up on verify-email immediately after, and that screen's own
+  // mount effect is what calls resend-verification to send the first one.
+  // Sending one from register() too used to mean two separate emails for a
+  // single sign-up, with the second silently invalidating the first.
+  it('emails a verification code on request and lets it verify the account', async () => {
+    const resent = await h.api('POST', '/auth/resend-verification', { body: { email: admin.email } });
+    assert.equal(resent.status, 200);
+    const otp = resent.data.verificationHint.otpCode;
+    const mail = await waitFor(() => h.smtp.messages.find((m) => m.to.includes(admin.email) && m.text.includes(otp)));
     assert.ok(mail, 'verification email was sent');
-    assert.ok(mail.text.includes(admin.otp), 'email contains the code');
-    const verified = await h.api('POST', '/auth/verify-email', { body: { email: admin.email, code: admin.otp } });
+    const verified = await h.api('POST', '/auth/verify-email', { body: { email: admin.email, code: otp } });
     assert.equal(verified.status, 200);
     assert.equal(verified.data.verified, true);
   });

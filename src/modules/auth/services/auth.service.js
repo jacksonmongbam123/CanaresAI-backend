@@ -182,23 +182,17 @@ export const authService = {
 
     await provisionNewUserDefaults(user, { emailEnabled: true });
 
-    const otpCode = String(crypto.randomInt(100000, 999999));
-    await OtpVerificationRepository.create({
-      userId: String(user._id),
-      email: normalizedEmail,
-      purpose: 'email_verification',
-      codeHash: sha256(otpCode),
-      consumedAt: null,
-      expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
-    });
-
-    // Not awaited: a slow or missing mail server must not block sign-up
-    void sendMail({
-      to: normalizedEmail,
-      subject: 'Your verification code',
-      text: `Your verification code is ${otpCode}. It expires in 15 minutes.`,
-    });
-
+    // No verification code is created or emailed here. The frontend always
+    // lands a fresh sign-up on verify-email immediately after this call,
+    // and that screen's own mount effect calls resendEmailVerification() to
+    // send the first code — resendEmailVerification() is also what every
+    // other path back to verify-email (Settings' "Verify now", the
+    // app-launch redirect for an already-unverified session) relies on to
+    // get a live code. Sending one here too used to mean two separate
+    // emails for a single sign-up, with the second (from the mount effect)
+    // silently invalidating the first via resendEmailVerification()'s own
+    // "consume any outstanding code" step — confusing even though only the
+    // second code actually worked.
     const tokens = await issueSessionTokens(user, meta);
     await auditService.record({
       actorUserId: String(user._id),
@@ -212,7 +206,6 @@ export const authService = {
     return {
       user: sanitizeUser(user),
       ...tokens,
-      verificationHint: env.NODE_ENV !== 'production' ? { otpCode } : undefined,
     };
   },
 
