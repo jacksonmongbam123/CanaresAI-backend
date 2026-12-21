@@ -26,7 +26,7 @@ export function registerWhatsappTools() {
     name: 'whatsapp.list_conversations',
     specialist: 'communication',
     description:
-      "List the business's WhatsApp conversations (contact name if known, phone number, whether the 24-hour reply window is currently open, and the last message preview). Use this to look up a contact's phone number before sending, and to check whether free-text is allowed right now.",
+      "List the business's WhatsApp conversations (contact name if known, phone number, whether the 24-hour reply window is currently open, and the last message preview). Use this to look up a contact's phone number before sending, and to check whether free-text is allowed right now. If the person the user named isn't in this list (or has no prior conversation), fall back to contacts.list to resolve the name to a phone number.",
     risk: 'read',
     idempotent: true,
     args: z.object({}),
@@ -49,7 +49,7 @@ export function registerWhatsappTools() {
     name: 'whatsapp.send_message',
     specialist: 'communication',
     description:
-      "Send ONE free-text WhatsApp message to ONE phone number. Only works inside Meta's 24-hour customer window — the contact must have messaged this WhatsApp number within the last 24 hours, otherwise this fails with a clear error (it will not silently fall back to a template). Always pauses for the user's explicit approval before sending, no matter what. Never call this in a loop to message a whole contact list or 'everyone' in one go — if asked to message several people, send one at a time so the user can approve (or decline) each one individually.",
+      "Send ONE free-text WhatsApp message to ONE phone number. If the user names a person rather than giving a phone number (e.g. \"WhatsApp my wife\"), first check whatsapp.list_conversations, then contacts.list if that doesn't resolve it, to find the matching phoneNumber — do not ask the user for a number before checking both. Only works inside Meta's 24-hour customer window — the contact must have messaged this WhatsApp number within the last 24 hours, otherwise this fails with a clear error (it will not silently fall back to a template). Always pauses for the user's explicit approval before sending, no matter what. Never call this in a loop to message a whole contact list or 'everyone' in one go — if asked to message several people, send one at a time so the user can approve (or decline) each one individually.",
     risk: 'sensitive',
     idempotent: false,
     args: z.object({

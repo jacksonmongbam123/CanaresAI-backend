@@ -6,6 +6,7 @@ import { registerTasksTools } from './tasks.tools.js';
 import { registerNotifyTools } from './notify.tools.js';
 import { registerOcrTools } from './ocr.tools.js';
 import { registerCallsTools } from './calls.tools.js';
+import { registerContactsTools } from './contacts.tools.js';
 import { registerSmsTools } from './sms.tools.js';
 import { registerWhatsappTools } from './whatsapp.tools.js';
 import { registerWebTools } from './web.tools.js';
@@ -41,6 +42,7 @@ export function registerAllTools() {
   registerNotifyTools();
   registerOcrTools();
   registerCallsTools();
+  registerContactsTools();
   registerSmsTools();
   registerWhatsappTools();
   registerWebTools();
