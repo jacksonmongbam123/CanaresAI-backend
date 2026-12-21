@@ -22,7 +22,11 @@ const userSchema = new Schema(
     // repairNullUserPhones (auth.service.js) removes the nulls already stored.
     phoneNumber: { type: String, trim: true, index: true, unique: true, sparse: true },
     phoneVerified: { type: Boolean, default: false },
-    timezone: { type: String, default: 'UTC' },
+    // CanaresAI's user base is India-based (CAPL and its group companies), so default
+    // new users to IST rather than UTC — this is also what the agent falls back to
+    // when grounding "now" for the model (see services/agent/prompts.js), so an
+    // unset timezone no longer silently reads as UTC in either place.
+    timezone: { type: String, default: 'Asia/Kolkata' },
     locale: { type: String, default: 'en-US' },
   },
   { timestamps: true }

@@ -1,6 +1,6 @@
 import { AgentMessageRepository } from '../../modules/agent/agent.repository.js';
 import { getFunctionDeclarations } from './registry.js';
-import { SYSTEM_RULES, specialistRoutingPrompt } from './prompts.js';
+import { currentDateTimePrompt, SYSTEM_RULES, specialistRoutingPrompt } from './prompts.js';
 
 const SHORT_TERM_WINDOW = 20;
 
@@ -30,9 +30,12 @@ export async function buildInitialContents(thread, goal) {
 }
 
 /** `plan` is the run's own plan (Task 5: may carry a per-step specialist tag) — purely
- *  advisory, see prompts.js. Omitting it keeps the original single-agent behavior. */
-export function buildSystemInstruction({ plan } = {}) {
-  const parts = [{ text: SYSTEM_RULES }];
+ *  advisory, see prompts.js. Omitting it keeps the original single-agent behavior.
+ *  `timezone` is the run's user's own timezone (User.timezone) — computed fresh by the
+ *  caller per turn and passed in here rather than looked up inside this function, so
+ *  this stays a pure, easily-tested string builder; see currentDateTimePrompt(). */
+export function buildSystemInstruction({ plan, timezone } = {}) {
+  const parts = [{ text: SYSTEM_RULES }, { text: currentDateTimePrompt(timezone) }];
   const routing = specialistRoutingPrompt(plan);
   if (routing) parts.push({ text: routing });
   return { parts };

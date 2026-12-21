@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { registerTool } from '../registry.js';
 import { calendarService } from '../../../modules/calendar/services/calendar.service.js';
+import { resolveTimezone } from '../prompts.js';
 
 function withinRange(evt, fromIso, toIso) {
   const s = new Date(evt.startAt).getTime();
@@ -11,6 +12,40 @@ function withinRange(evt, fromIso, toIso) {
 }
 
 export function registerCalendarTools() {
+  registerTool({
+    name: 'calendar.current_datetime',
+    specialist: 'calendar',
+    description:
+      "Get the real current date and time, in the user's own timezone (IST by default). Call this whenever the user asks what the date or time is, " +
+      'or before reasoning about a relative date/time ("tomorrow", "next Tuesday", "in an hour", "this weekend") for a calendar event or reminder — ' +
+      'never guess or state a date/time without calling this first.',
+    risk: 'read',
+    idempotent: true,
+    args: z.object({}),
+    async handler(ctx) {
+      const timezone = resolveTimezone(ctx.userTimezone);
+      const now = new Date();
+      return {
+        iso: now.toISOString(),
+        timezone,
+        formatted: new Intl.DateTimeFormat('en-US', {
+          timeZone: timezone,
+          weekday: 'long',
+          year: 'numeric',
+          month: 'long',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+          hour12: true,
+          timeZoneName: 'short',
+        }).format(now),
+      };
+    },
+    summarize(result) {
+      return `Current time: ${result.formatted}.`;
+    },
+  });
+
   registerTool({
     name: 'calendar.list',
     specialist: 'calendar',

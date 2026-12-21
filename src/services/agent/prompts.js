@@ -1,5 +1,60 @@
 /** System rules and untrusted-content wrapping shared by every agent turn. */
 
+// CanaresAI's user base is India-based, so this is the fallback whenever a user has no
+// timezone of their own on file — see resolveTimezone()/currentDateTimePrompt() below
+// and the schema default in modules/auth/models/auth.model.js.
+export const DEFAULT_TIMEZONE = 'Asia/Kolkata';
+
+/**
+ * 'UTC' is treated the same as "unset": it was only ever a schema default stamped onto
+ * every user document before this fix landed (see auth.model.js), never a timezone a
+ * person in this India-only product actually chose, so honoring it literally would
+ * just reproduce the same wrong-time bug for every existing account.
+ */
+export function resolveTimezone(userTimezone) {
+  return userTimezone && userTimezone !== 'UTC' ? userTimezone : DEFAULT_TIMEZONE;
+}
+
+function formatNow(timezone) {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+    timeZoneName: 'short',
+  }).format(new Date());
+}
+
+/**
+ * The model previously had NO notion of "now" at all — buildSystemInstruction() built
+ * only static rules text, no tool ever surfaced the clock, and no date/time was ever
+ * injected anywhere in the prompt. Asked "what's the time now" it either refused
+ * outright or, worse, fabricated a plausible-looking answer, because literally nothing
+ * grounded it. This computes the REAL current date/time, in the user's own timezone
+ * when they have one, every single turn, straight off the server clock — never cached,
+ * never approximated by the model.
+ */
+export function currentDateTimePrompt(userTimezone) {
+  const timezone = resolveTimezone(userTimezone);
+  let formatted;
+  try {
+    formatted = formatNow(timezone);
+  } catch {
+    // An invalid/unrecognized IANA zone on the user record — fall back rather than
+    // let Intl throw and take the whole turn down with it.
+    formatted = formatNow(DEFAULT_TIMEZONE);
+  }
+  return (
+    `The current date and time is ${formatted} (timezone: ${timezone}). This is the real current moment, ` +
+    "from the server clock — use it as 'now' for anything relative (today, tomorrow, this weekend, in an hour) " +
+    "and when the user asks what the date or time is. Never answer a date/time question from guesswork."
+  );
+}
+
 export const SYSTEM_RULES = [
   "You are the CanaresAI assistant's background agent. You act for exactly one authenticated user and never for anyone else.",
   'Use the available tools to gather real information before answering — never invent a calendar event, document, reminder, or note that no tool returned.',

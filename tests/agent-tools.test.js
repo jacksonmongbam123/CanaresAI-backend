@@ -44,6 +44,7 @@ describe('agent tool registry: Task 3 tools are all present with the right risk 
     const byName = Object.fromEntries(res.data.tools.map((t) => [t.name, t]));
 
     const expected = {
+      'calendar.current_datetime': 'read',
       'calendar.list': 'read',
       'calendar.search': 'read',
       'calendar.create': 'write',
@@ -113,6 +114,19 @@ describe('agent tools: calendar.search / calendar.update', () => {
     assert.equal(finished.status, 'completed');
     assert.equal(toolStep.status, 'failed');
     assert.ok(toolStep.error);
+  });
+});
+
+describe('agent tool: calendar.current_datetime', () => {
+  it("answers 'what's the time now' from the real clock, defaulting to IST, instead of refusing or guessing", async () => {
+    const user = await h.newUser();
+    const { finished, toolStep } = await runSingleTool(user.token, "what's the time now", 'calendar.current_datetime', {});
+    assert.equal(finished.status, 'completed');
+    assert.equal(toolStep.status, 'succeeded');
+    assert.equal(toolStep.resultPayload.timezone, 'Asia/Kolkata', 'a user with no timezone of their own should default to IST');
+    const expectedYear = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', year: 'numeric' }).format(new Date());
+    assert.ok(toolStep.resultPayload.formatted.includes(expectedYear));
+    assert.ok(toolStep.resultSummary.includes('Current time'));
   });
 });
 

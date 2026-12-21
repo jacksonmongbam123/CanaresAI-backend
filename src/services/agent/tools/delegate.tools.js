@@ -2,7 +2,7 @@ import { Type } from '@google/genai';
 import { z } from 'zod';
 import { aiGateway } from '../../ai/ai.gateway.js';
 import { logger } from '../../../utils/logger.js';
-import { formatToolResultForModel, specialistSystemRules } from '../prompts.js';
+import { currentDateTimePrompt, formatToolResultForModel, specialistSystemRules } from '../prompts.js';
 import { getFunctionDeclarationsFor, getTool, registerTool } from '../registry.js';
 import { normalizeVerifyResult } from '../verifier.js';
 import { readToolNamesFor, SPECIALISTS, writableToolNamesFor } from '../specialists.js';
@@ -69,7 +69,12 @@ async function runSpecialist(specialistId, ctx, instruction, context, deadlineAt
   const readNames = readToolNamesFor(specialistId);
   const writableNames = writableToolNamesFor(specialistId);
   const declarations = getFunctionDeclarationsFor(readNames);
-  const systemInstruction = { parts: [{ text: specialistSystemRules(spec.label, spec.description) }] };
+  const systemInstruction = {
+    parts: [
+      { text: specialistSystemRules(spec.label, spec.description) },
+      { text: currentDateTimePrompt(ctx.userTimezone) },
+    ],
+  };
 
   const contents = [
     {

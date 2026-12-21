@@ -7,6 +7,8 @@ import { z } from 'zod';
 import { registerTool, getTool, listTools, validateToolCall, getFunctionDeclarations, _clearRegistryForTests } from '../src/services/agent/registry.js';
 import { requiresApproval, DEFAULT_WRITE_CAP_PER_RUN } from '../src/services/agent/policy.js';
 import { checkFinalAnswerGrounded, detectActionClaims } from '../src/services/agent/verifier.js';
+import { currentDateTimePrompt, resolveTimezone, DEFAULT_TIMEZONE } from '../src/services/agent/prompts.js';
+import { buildSystemInstruction } from '../src/services/agent/context.js';
 
 describe('tool registry', () => {
   it('converts a zod object schema into a Gemini function declaration', () => {
@@ -165,5 +167,51 @@ describe('final-answer grounding', () => {
       { type: 'tool_call', toolName: 'reminders.create', status: 'failed' },
     ]);
     assert.equal(r.ok, false);
+  });
+});
+
+// "What's the time now" either got refused outright or got a fabricated answer,
+// because nothing anywhere ever gave the model the real current date/time — no system
+// prompt text, no tool. These cover the fix: a per-user timezone (falling back to IST,
+// this product's default) resolved fresh off the real clock, every turn.
+describe('current date/time grounding (prompts.js)', () => {
+  it('defaults to Asia/Kolkata (IST) when the user has no timezone on file', () => {
+    assert.equal(resolveTimezone(undefined), 'Asia/Kolkata');
+    assert.equal(resolveTimezone(null), 'Asia/Kolkata');
+    assert.equal(resolveTimezone(''), 'Asia/Kolkata');
+    assert.equal(DEFAULT_TIMEZONE, 'Asia/Kolkata');
+  });
+
+  it('treats the old UTC schema default as unset too, falling back to IST', () => {
+    // Every pre-existing user document literally has timezone: "UTC" stamped on it by
+    // the old schema default — never a real choice — so honoring it would reproduce
+    // the wrong-time bug for every existing account.
+    assert.equal(resolveTimezone('UTC'), 'Asia/Kolkata');
+  });
+
+  it("honors a user's own real timezone when they have one", () => {
+    assert.equal(resolveTimezone('America/New_York'), 'America/New_York');
+  });
+
+  it('falls back to IST rather than throwing on a garbage timezone string', () => {
+    assert.doesNotThrow(() => currentDateTimePrompt('Not/A_Real_Zone'));
+    const text = currentDateTimePrompt('Not/A_Real_Zone');
+    assert.match(text, /current date and time/);
+  });
+
+  it('states the real current date/time, computed off the actual clock, not a fixed/stale string', () => {
+    const text = currentDateTimePrompt('Asia/Kolkata');
+    const expectedYear = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', year: 'numeric' }).format(new Date());
+    assert.ok(text.includes(expectedYear), `expected the current year (${expectedYear}) in: ${text}`);
+    assert.match(text, /\(timezone: Asia\/Kolkata\)/);
+  });
+
+  it('buildSystemInstruction always includes the current-date/time grounding, with or without a plan', () => {
+    const withoutPlan = buildSystemInstruction({ timezone: 'Asia/Kolkata' });
+    assert.ok(withoutPlan.parts.some((p) => /current date and time/.test(p.text)));
+
+    const withPlan = buildSystemInstruction({ plan: { steps: [{ specialist: 'calendar', description: 'check tomorrow' }] }, timezone: 'UTC' });
+    assert.ok(withPlan.parts.some((p) => /current date and time/.test(p.text)));
+    assert.ok(withPlan.parts.some((p) => /\(timezone: Asia\/Kolkata\)/.test(p.text)), 'a UTC-default user should still ground to IST');
   });
 });

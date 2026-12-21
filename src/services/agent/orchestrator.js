@@ -8,6 +8,7 @@ import {
   AgentStepRepository,
   AgentThreadRepository,
 } from '../../modules/agent/agent.repository.js';
+import { UserRepository } from '../../modules/auth/auth.repository.js';
 import { emitToUser } from '../../sockets/events.js';
 import { logger } from '../../utils/logger.js';
 import { aiGateway } from '../ai/ai.gateway.js';
@@ -178,7 +179,7 @@ function computeSpecialistCallCounts(steps) {
  * throws — a tool failure is recorded on the step and fed back to the model as data,
  * not raised to the caller, so one bad call does not crash the run.
  */
-async function executeStep({ run, index, tool, args, requestId, specialistId, deadlineAt }) {
+async function executeStep({ run, index, tool, args, requestId, specialistId, deadlineAt, userTimezone }) {
   const stepKey = `${run._id}:${index}`;
   const argsHash = hashArgs(args);
   let step = await AgentStepRepository.create({
@@ -195,7 +196,7 @@ async function executeStep({ run, index, tool, args, requestId, specialistId, de
     status: 'running',
   });
 
-  const ctx = { userId: String(run.userId), runId: String(run._id), requestId, stepIndex: index, deadlineAt };
+  const ctx = { userId: String(run.userId), runId: String(run._id), requestId, stepIndex: index, deadlineAt, userTimezone };
   const start = Date.now();
   try {
     const callBudget = deadlineAt
@@ -250,6 +251,11 @@ export async function processRun(runId) {
     await finalizeRun(run, { status: 'failed', terminationReason: 'thread_missing', error: 'Conversation thread not found.' });
     return;
   }
+
+  // Fetched once per run and threaded into every buildSystemInstruction() call below —
+  // see currentDateTimePrompt() in prompts.js for why the model needs this at all.
+  const runUser = await UserRepository.findOne({ _id: String(run.userId) });
+  const userTimezone = runUser?.timezone;
 
   let steps = await AgentStepRepository.findMany({ runId: String(run._id) }, { sort: { index: 1 } });
 
@@ -399,7 +405,7 @@ export async function processRun(runId) {
             { role: 'user', parts: [{ text: 'You have reached the step limit. Give your final answer now, using only what you have already found; do not call any more tools.' }] },
           ],
           tools: [],
-          systemInstruction: buildSystemInstruction({ plan: run.plan }),
+          systemInstruction: buildSystemInstruction({ plan: run.plan, timezone: userTimezone }),
         },
         { userId: String(run.userId), runId: String(run._id), operation: 'agent.turn.close_out' }
       );
@@ -421,7 +427,7 @@ export async function processRun(runId) {
     let turn;
     try {
       turn = await aiGateway.generateWithTools(
-        { contents, tools: getToolDeclarations(), systemInstruction: buildSystemInstruction({ plan: run.plan }) },
+        { contents, tools: getToolDeclarations(), systemInstruction: buildSystemInstruction({ plan: run.plan, timezone: userTimezone }) },
         { userId: String(run.userId), runId: String(run._id), operation: 'agent.turn', timeoutMs: Math.min(remainingMs, 30_000) }
       );
     } catch (err) {
@@ -617,7 +623,7 @@ export async function processRun(runId) {
         return; // end the job here; a decision resumes it via a new job
       }
 
-      const executed = await executeStep({ run, index, tool, args, requestId: run.requestId, specialistId, deadlineAt });
+      const executed = await executeStep({ run, index, tool, args, requestId: run.requestId, specialistId, deadlineAt, userTimezone });
       steps = [...steps, executed];
       if (specialistId) specialistCallCounts[specialistId] = (specialistCallCounts[specialistId] || 0) + 1;
       if (executed.status === 'succeeded' && tool.risk === 'write') writeCount += 1;
