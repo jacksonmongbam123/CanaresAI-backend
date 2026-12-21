@@ -106,6 +106,9 @@ const envSchema = z.object({
   SMTP_USER: optionalString,
   SMTP_PASS: optionalString,
   SMTP_FROM: optionalString,
+  // Query-param key gating the GET /auth/debug-smtp diagnostic route below.
+  // Unset (the default) disables the route entirely.
+  SMTP_DEBUG_KEY: optionalString,
   // Razorpay payments (subscriptions). Test keys start with rzp_test_, live keys with rzp_live_.
   RAZORPAY_KEY_ID: optionalString,
   RAZORPAY_KEY_SECRET: optionalString,

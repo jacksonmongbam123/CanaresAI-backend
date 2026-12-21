@@ -4,7 +4,7 @@ import { isMongoConnected } from '../../../../config/database.js';
 import { env } from '../../../../config/env.js';
 import { AppError, ERROR_CODES } from '../../../constants/errors.js';
 import { auditService } from '../../../services/audit/audit.service.js';
-import { sendMail } from '../../../services/email/mailer.js';
+import { sendMail, sendTestMail } from '../../../services/email/mailer.js';
 import { twilioRestAdapter } from '../../../services/telephony/twilioRest.adapter.js';
 import { generateRandomToken, hashPassword, sha256, verifyPassword } from '../../../utils/crypto.js';
 import { logger } from '../../../utils/logger.js';
@@ -550,5 +550,17 @@ export const authService = {
       throw new AppError(404, ERROR_CODES.NOT_FOUND, 'User not found');
     }
     return sanitizeUser(user);
+  },
+
+  /** Diagnostic for GET /auth/debug-smtp — see mailer.js's sendTestMail for
+   *  why this exists: register()/resendEmailVerification() fire-and-forget
+   *  their emails, so an SMTP misconfiguration never surfaces anywhere.
+   *  Gated on SMTP_DEBUG_KEY so it 404s (not 401/403, to avoid confirming
+   *  the route exists) when that env var is unset or doesn't match. */
+  async testSmtp(to, key) {
+    if (!env.SMTP_DEBUG_KEY || key !== env.SMTP_DEBUG_KEY) {
+      throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Not found');
+    }
+    return sendTestMail(to);
   },
 };

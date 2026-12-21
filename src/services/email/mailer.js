@@ -40,3 +40,31 @@ export async function sendMail({ to, subject, text }) {
     return { sent: false, reason: 'send_failed' };
   }
 }
+
+/**
+ * Same as sendMail, but for the GET /auth/debug-smtp diagnostic route: it
+ * never swallows the error, so a misconfigured host/port/credential shows
+ * its real SMTP error (auth failure, ECONNREFUSED, etc.) instead of the
+ * generic "send_failed" that callers like resendEmailVerification() get
+ * back, by design, since they fire the email with `void` and must not fail
+ * the request just because mail delivery did.
+ */
+export async function sendTestMail(to) {
+  if (!isMailConfigured()) {
+    return {
+      ok: false,
+      reason: 'SMTP is not configured: both SMTP_HOST and SMTP_FROM must be set.',
+    };
+  }
+  try {
+    const info = await getTransporter().sendMail({
+      from: env.SMTP_FROM,
+      to,
+      subject: 'CanaresAI SMTP test',
+      text: 'If you got this, outgoing email is working.',
+    });
+    return { ok: true, messageId: info.messageId, response: info.response };
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}

@@ -33,5 +33,8 @@ router.post('/phone/verify', authRateLimiter, validate({ body: phoneOtpVerifySch
 router.post('/forgot-password', authRateLimiter, validate({ body: forgotPasswordSchema }), authController.forgotPassword);
 router.post('/reset-password', authRateLimiter, validate({ body: resetPasswordSchema }), authController.resetPassword);
 router.get('/me', authenticate, authController.me);
+// Diagnostic only: GET /auth/debug-smtp?key=...&to=you@example.com — 404s unless
+// SMTP_DEBUG_KEY is set on the server and matches. See auth.service.js#testSmtp.
+router.get('/debug-smtp', authRateLimiter, authController.debugSmtp);
 
 export default router;
