@@ -2,12 +2,14 @@ import { Type } from '@google/genai';
 import { SOCKET_EVENTS } from '../constants/events.js';
 import { CallRepository, CallSummaryRepository, CallTranscriptRepository } from '../modules/calls/calls.repository.js';
 import { upsertCallTranscript } from '../modules/calls/services/calls.service.js';
+import { CallSettingsRepository } from '../modules/call-assistant/callAssistant.repository.js';
 import { aiGateway } from '../services/ai/ai.gateway.js';
 import { notificationService } from '../services/email/notification.service.js';
 import { storageService } from '../services/storage/storage.service.js';
 import { telephonyAdapter } from '../services/telephony/telephony.adapter.js';
 import { emitToUser } from '../sockets/events.js';
 import { logger } from '../utils/logger.js';
+import { decryptSensitiveText } from '../utils/crypto.js';
 
 const callSummarySchema = {
   type: Type.OBJECT,
@@ -24,7 +26,16 @@ const callSummarySchema = {
 /** Downloads the caller's recorded message, keeps a private copy and turns it into a transcript. */
 async function ingestRecording(call, recordingUrl, requestId) {
   const userId = String(call.userId);
-  const audio = await telephonyAdapter.downloadRecording(recordingUrl);
+  // A subaccount's recordings are reachable only with that subaccount's own
+  // credentials, not the main account's, once the number has been
+  // provisioned under one (see subaccountProvisioning.service.js).
+  const settings = await CallSettingsRepository.findOne({ userId });
+  const audio = await telephonyAdapter.downloadRecording(recordingUrl, {
+    accountSid: settings?.telephonySubaccountSid || undefined,
+    authToken: settings?.telephonyAuthTokenEncrypted
+      ? decryptSensitiveText(settings.telephonyAuthTokenEncrypted)
+      : undefined,
+  });
 
   const { storageKey } = await storageService.uploadPrivateObject({
     userId,

@@ -26,6 +26,18 @@ const callSettingsSchema = new Schema(
       type: [String],
       default: ['check_calendar_availability', 'take_message', 'create_reminder'],
     },
+    // Twilio subaccount this user's number lives under, provisioned by
+    // subaccountProvisioning.service.js when CanaresAI is resold to a
+    // separate customer business. Absent for anyone still sharing the
+    // single main-account number (today's single-tenant default).
+    telephonySubaccountSid: { type: String, default: null },
+    telephonyAuthTokenEncrypted: { type: String, default: null },
+    telephonyPhoneNumberSid: { type: String, default: null },
+    telephonyStatus: {
+      type: String,
+      enum: ['none', 'provisioning', 'active', 'failed', 'closed'],
+      default: 'none',
+    },
   },
   { timestamps: true }
 );

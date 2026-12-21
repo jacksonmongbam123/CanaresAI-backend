@@ -12,6 +12,7 @@ import { CallSettingsRepository } from '../../call-assistant/callAssistant.repos
 import { callAssistantService } from '../../call-assistant/services/callAssistant.service.js';
 import { remindersService } from '../../reminders/services/reminders.service.js';
 import { callConversationService } from './callConversation.service.js';
+import { decryptSensitiveText } from '../../../utils/crypto.js';
 import {
   CallContactRepository,
   CallEventRepository,
@@ -21,6 +22,28 @@ import {
 } from '../calls.repository.js';
 
 const LATEST_SUMMARY = { sort: { analysisVersion: -1 } };
+
+/**
+ * The auth token a webhook for this call/number was actually signed with. A
+ * Twilio subaccount's webhooks are signed with its own auth token, never the
+ * main account's (see subaccountProvisioning.service.js), so this must be
+ * resolved before verifyTwilioSignature runs. Returns undefined — falling
+ * back to the global TWILIO_AUTH_TOKEN — for a number still on the shared
+ * main account (today's single-tenant default).
+ */
+function decryptTenantToken(settings) {
+  return settings?.telephonyAuthTokenEncrypted
+    ? decryptSensitiveText(settings.telephonyAuthTokenEncrypted)
+    : undefined;
+}
+
+async function resolveAuthTokenByCallSid(callSid) {
+  if (!callSid) return undefined;
+  const call = await CallRepository.findOne({ providerCallId: callSid });
+  if (!call) return undefined;
+  const settings = await CallSettingsRepository.findOne({ userId: call.userId });
+  return decryptTenantToken(settings);
+}
 
 /** One transcript per call: later text (recording transcription, provider callback) replaces earlier text. */
 export async function upsertCallTranscript(call, text, turns) {
@@ -316,10 +339,24 @@ export const callsService = {
   },
 
   async handleIncomingWebhook(params) {
+    // This fires both for a fresh inbound call (tenant found by the dialled
+    // "To" number) and for Twilio reporting an outbound call we placed being
+    // answered (tenant found by the existing outbound Call record) — resolve
+    // whichever applies before verifying, since a subaccount's webhooks are
+    // signed with its own auth token, not the main account's.
+    const callSidForAuth = String(params.payload.CallSid || '');
+    const outboundForAuth = callSidForAuth
+      ? await CallRepository.findOne({ providerCallId: callSidForAuth, direction: 'outbound' })
+      : null;
+    const settingsForAuth = outboundForAuth
+      ? await CallSettingsRepository.findOne({ userId: outboundForAuth.userId })
+      : await CallSettingsRepository.findOne({ assignedPhoneNumber: String(params.payload.To || '') });
+
     const validSig = telephonyAdapter.verifyTwilioSignature({
       url: params.url,
       payload: params.payload,
       signatureHeader: params.signatureHeader,
+      authToken: decryptTenantToken(settingsForAuth),
     });
     if (!validSig) {
       throw new AppError(401, ERROR_CODES.WEBHOOK_VERIFICATION_FAILED, 'Invalid telephony webhook signature');
@@ -459,6 +496,7 @@ export const callsService = {
         url: params.url,
         payload: params.payload,
         signatureHeader: params.signatureHeader,
+        authToken: await resolveAuthTokenByCallSid(String(params.payload.CallSid || '')),
       })
     ) {
       throw new AppError(401, ERROR_CODES.WEBHOOK_VERIFICATION_FAILED, 'Invalid telephony webhook signature');
@@ -498,6 +536,7 @@ export const callsService = {
         url: params.url,
         payload: params.payload,
         signatureHeader: params.signatureHeader,
+        authToken: await resolveAuthTokenByCallSid(String(params.payload.CallSid || '')),
       })
     ) {
       throw new AppError(401, ERROR_CODES.WEBHOOK_VERIFICATION_FAILED, 'Invalid telephony webhook signature');
@@ -571,6 +610,7 @@ export const callsService = {
         url: params.url,
         payload: params.payload,
         signatureHeader: params.signatureHeader,
+        authToken: await resolveAuthTokenByCallSid(String(params.payload.CallSid || '')),
       })
     ) {
       throw new AppError(401, ERROR_CODES.WEBHOOK_VERIFICATION_FAILED, 'Invalid telephony webhook signature');
@@ -600,6 +640,7 @@ export const callsService = {
         url: params.url,
         payload: params.payload,
         signatureHeader: params.signatureHeader,
+        authToken: await resolveAuthTokenByCallSid(String(params.payload.CallSid || '')),
       })
     ) {
       throw new AppError(401, ERROR_CODES.WEBHOOK_VERIFICATION_FAILED, 'Invalid telephony webhook signature');

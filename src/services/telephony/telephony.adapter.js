@@ -26,8 +26,15 @@ function twiml(...lines) {
 }
 
 export const telephonyAdapter = {
+  /**
+   * `params.authToken`, when given, is the owning tenant's own Twilio
+   * (sub)account auth token — resolved by the caller before this is invoked,
+   * since each subaccount's webhooks are signed with its own token, not the
+   * main account's. Falls back to the single global token for numbers still
+   * on the shared main account (today's default, pre-reseller).
+   */
   verifyTwilioSignature(params) {
-    const secret = env.TWILIO_AUTH_TOKEN || env.TWILIO_WEBHOOK_SECRET;
+    const secret = params.authToken || env.TWILIO_AUTH_TOKEN || env.TWILIO_WEBHOOK_SECRET;
     if (!secret) {
       return env.NODE_ENV !== 'production';
     }
@@ -143,14 +150,23 @@ export const telephonyAdapter = {
     return env.NODE_ENV !== 'production' && ['localhost', '127.0.0.1'].includes(url.hostname);
   },
 
-  /** Downloads a finished call recording as MP3. Twilio needs HTTP basic auth unless disabled on the account. */
-  async downloadRecording(recordingUrl, maxBytes = 25 * 1024 * 1024) {
+  /**
+   * Downloads a finished call recording as MP3. Twilio needs HTTP basic auth
+   * unless disabled on the account. `accountSid`/`authToken`, when given,
+   * are the owning tenant's own subaccount credentials — a subaccount's
+   * recordings aren't reachable with the main account's credentials alone
+   * once the number lives under a subaccount. Falls back to the main
+   * account's credentials for numbers still on the shared default.
+   */
+  async downloadRecording(recordingUrl, { accountSid, authToken, maxBytes = 25 * 1024 * 1024 } = {}) {
     if (!this.isAllowedRecordingUrl(recordingUrl)) {
       throw new Error('Recording URL is not a Twilio address');
     }
+    const sid = accountSid || env.TWILIO_ACCOUNT_SID;
+    const token = authToken || env.TWILIO_AUTH_TOKEN;
     const headers = {};
-    if (env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN) {
-      headers.Authorization = `Basic ${Buffer.from(`${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`).toString('base64')}`;
+    if (sid && token) {
+      headers.Authorization = `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`;
     }
     const res = await fetch(`${recordingUrl}.mp3`, { headers, signal: AbortSignal.timeout(30_000) });
     if (!res.ok) {
