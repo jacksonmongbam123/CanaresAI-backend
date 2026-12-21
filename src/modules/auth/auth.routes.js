@@ -10,6 +10,7 @@ import {
   phoneOtpVerifySchema,
   refreshSchema,
   registerSchema,
+  resendVerificationSchema,
   resetPasswordSchema,
   verifyEmailSchema,
 } from './validators/auth.validator.js';
@@ -21,6 +22,12 @@ router.post('/login', authRateLimiter, validate({ body: loginSchema }), authCont
 router.post('/logout', authenticate, authController.logout);
 router.post('/refresh', authRateLimiter, validate({ body: refreshSchema }), authController.refresh);
 router.post('/verify-email', authRateLimiter, validate({ body: verifyEmailSchema }), authController.verifyEmail);
+router.post(
+  '/resend-verification',
+  authRateLimiter,
+  validate({ body: resendVerificationSchema }),
+  authController.resendVerification
+);
 router.post('/phone/start', authRateLimiter, validate({ body: phoneOtpStartSchema }), authController.phoneOtpStart);
 router.post('/phone/verify', authRateLimiter, validate({ body: phoneOtpVerifySchema }), authController.phoneOtpVerify);
 router.post('/forgot-password', authRateLimiter, validate({ body: forgotPasswordSchema }), authController.forgotPassword);

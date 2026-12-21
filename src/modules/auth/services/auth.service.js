@@ -336,6 +336,49 @@ export const authService = {
     return { verified: true, user: updatedUser ? sanitizeUser(updatedUser) : null };
   },
 
+  /** Re-sends the sign-up verification code — the register() one expires in
+   *  15 minutes, and until now there was no way to get a fresh one short of
+   *  registering again. Same email-enumeration guard as forgotPassword:
+   *  always answer { sent: true } whether or not the address exists, and
+   *  likewise whether or not it's already verified. */
+  async resendEmailVerification(email) {
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = await UserRepository.findOne({ email: normalizedEmail });
+    if (!user || user.status !== 'active' || user.emailVerified) {
+      return { sent: true };
+    }
+
+    // Consume any still-outstanding code first so only the newest one sent
+    // can ever be entered — otherwise an old email sitting in an inbox
+    // would keep working after a newer one was requested.
+    const now = new Date().toISOString();
+    await OtpVerificationRepository.updateMany(
+      { userId: String(user._id), purpose: 'email_verification', consumedAt: null },
+      { consumedAt: now }
+    );
+
+    const otpCode = String(crypto.randomInt(100000, 999999));
+    await OtpVerificationRepository.create({
+      userId: String(user._id),
+      email: normalizedEmail,
+      purpose: 'email_verification',
+      codeHash: sha256(otpCode),
+      consumedAt: null,
+      expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+    });
+
+    void sendMail({
+      to: normalizedEmail,
+      subject: 'Your verification code',
+      text: `Your verification code is ${otpCode}. It expires in 15 minutes.`,
+    });
+
+    return {
+      sent: true,
+      verificationHint: env.NODE_ENV !== 'production' ? { otpCode } : undefined,
+    };
+  },
+
   async forgotPassword(email) {
     const normalizedEmail = email.trim().toLowerCase();
     const user = await UserRepository.findOne({ email: normalizedEmail });

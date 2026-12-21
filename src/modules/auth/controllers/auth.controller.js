@@ -58,6 +58,15 @@ export const authController = {
     }
   },
 
+  async resendVerification(req, res, next) {
+    try {
+      const result = await authService.resendEmailVerification(req.body.email);
+      sendSuccess(res, result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async forgotPassword(req, res, next) {
     try {
       const result = await authService.forgotPassword(req.body.email);

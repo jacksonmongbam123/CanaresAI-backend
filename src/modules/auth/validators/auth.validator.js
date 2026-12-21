@@ -27,6 +27,10 @@ export const forgotPasswordSchema = z.object({
   email: z.string().email(),
 });
 
+export const resendVerificationSchema = z.object({
+  email: z.string().email(),
+});
+
 export const resetPasswordSchema = z.object({
   token: z.string().min(16),
   newPassword: z.string().min(8).max(128),
