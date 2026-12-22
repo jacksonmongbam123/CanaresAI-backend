@@ -3,7 +3,7 @@ import { AppError, ERROR_CODES } from '../../constants/errors.js';
 import { UsageLogRepository } from '../../modules/subscriptions/subscriptions.repository.js';
 import { subscriptionsService } from '../../modules/subscriptions/services/subscriptions.service.js';
 import { logger } from '../../utils/logger.js';
-import { geminiAdapter } from './gemini.adapter.js';
+import { geminiAdapter, isRetryableAiError } from './gemini.adapter.js';
 import { groqAdapter } from './groq.adapter.js';
 
 /**
@@ -12,12 +12,11 @@ import { groqAdapter } from './groq.adapter.js';
  * transcription and TTS below always use geminiAdapter directly regardless of this
  * switch: Groq's free tier has no drop-in equivalent for those. Requests that carry
  * a file are routed separately, by which provider can actually read it — see
- * fileReaders below.
+ * fileReaders below. Every other text/tool-calling call goes through
+ * withProviderFallback below, which tries the configured provider first and falls
+ * back to the other one (when configured) on a retryable failure, rather than a bare
+ * textAdapter() pick with no fallback.
  */
-function textAdapter() {
-  return env.AI_PROVIDER === 'groq' ? groqAdapter : geminiAdapter;
-}
-
 function hasGeminiKey() {
   const key = process.env.GEMINI_API_KEY || env.GEMINI_API_KEY;
   return Boolean(key) && key !== 'MY_GEMINI_API_KEY';
@@ -47,6 +46,61 @@ function fileReaders(inlineParts) {
   const groq = hasGroqKey() && allImages ? { name: 'groq', adapter: groqAdapter } : null;
   const ordered = env.AI_PROVIDER === 'groq' ? [groq, gemini] : [gemini, groq];
   return ordered.filter(Boolean);
+}
+
+/**
+ * The adapters to try for a plain (no-file) call, in order — the configured
+ * provider first, the other one as a fallback if it's also configured. Same shape
+ * and purpose as fileReaders() above, just without the file-capability filter.
+ */
+function textProviders() {
+  const gemini = hasGeminiKey() ? { name: 'gemini', adapter: geminiAdapter } : null;
+  const groq = hasGroqKey() ? { name: 'groq', adapter: groqAdapter } : null;
+  const ordered = env.AI_PROVIDER === 'groq' ? [groq, gemini] : [gemini, groq];
+  return ordered.filter(Boolean);
+}
+
+/**
+ * Runs `call` against each configured provider in order, falling back to the next
+ * one only when the failure looks retryable/transient (quota, rate limit, 5xx,
+ * timeout — see isRetryableAiError) rather than a real bug in the request itself,
+ * which would just fail identically on the other provider too.
+ *
+ * generateWithTools is the agent engine's only call site (ai.gateway.js's own
+ * doc comment above), so a single exhausted Groq rate limit used to take the
+ * whole run down even though Gemini — configured for every account anyway, for
+ * embeddings/audio/TTS — could very often have served the same call. One real
+ * account hit exactly this: Groq's on-demand tier TPM limit (8000) left a 3-step
+ * run just over budget ("Used: 2438, Requested: 5598"), Groq's own retries
+ * couldn't clear it fast enough, and the run died with no answer at all.
+ */
+async function withProviderFallback(operation, call) {
+  const providers = textProviders();
+  if (providers.length === 0) {
+    throw new AppError(
+      503,
+      ERROR_CODES.AI_PROVIDER_ERROR,
+      'No AI provider is configured. Set GEMINI_API_KEY or GROQ_API_KEY.'
+    );
+  }
+  let lastErr;
+  for (let i = 0; i < providers.length; i += 1) {
+    const provider = providers[i];
+    try {
+      return await call(provider.adapter);
+    } catch (err) {
+      lastErr = err;
+      const next = providers[i + 1];
+      if (!next || !isRetryableAiError(err)) throw err;
+      logger.warn('AI provider call failed, falling back to the other provider', {
+        operation,
+        provider: provider.name,
+        fallback: next.name,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  throw lastErr;
 }
 
 /** Runs `call` against each adapter that can read the files until one succeeds. */
@@ -109,7 +163,7 @@ export const aiGateway = {
     const operation = options.operation || 'generateText';
     const res = options.inlineParts?.length
       ? await withFileReader(options.inlineParts, operation, (adapter) => adapter.generateText(cleanInput, options))
-      : await textAdapter().generateText(cleanInput, options);
+      : await withProviderFallback(operation, (adapter) => adapter.generateText(cleanInput, options));
     await recordUsage(res, operation, options);
     return res;
   },
@@ -120,7 +174,7 @@ export const aiGateway = {
       ? await withFileReader(options.inlineParts, operation, (adapter) =>
           adapter.generateStructuredOutput(schema, input, options)
         )
-      : await textAdapter().generateStructuredOutput(schema, input, options);
+      : await withProviderFallback(operation, (adapter) => adapter.generateStructuredOutput(schema, input, options));
     await recordUsage(res, operation, options);
     return res;
   },
@@ -144,11 +198,11 @@ export const aiGateway = {
   },
 
   async classifyIntent(text, schema, options = {}) {
-    const res = await textAdapter().generateStructuredOutput(schema, text, {
-      ...options,
-      thinkingLevel: 'LOW',
-    });
-    await recordUsage(res, options.operation || 'classifyIntent', options);
+    const operation = options.operation || 'classifyIntent';
+    const res = await withProviderFallback(operation, (adapter) =>
+      adapter.generateStructuredOutput(schema, text, { ...options, thinkingLevel: 'LOW' })
+    );
+    await recordUsage(res, operation, options);
     return res;
   },
 
@@ -161,8 +215,9 @@ export const aiGateway = {
     if (options.userId) {
       await subscriptionsService.assertQuota(options.userId, 'ai_tokens');
     }
-    const res = await textAdapter().generateWithTools(input, options);
-    await recordUsage(res, options.operation || 'agent.turn', options);
+    const operation = options.operation || 'agent.turn';
+    const res = await withProviderFallback(operation, (adapter) => adapter.generateWithTools(input, options));
+    await recordUsage(res, operation, options);
     return res;
   },
 };

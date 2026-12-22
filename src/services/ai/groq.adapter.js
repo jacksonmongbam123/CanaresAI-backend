@@ -37,17 +37,33 @@ function getGroqApiKey() {
 /**
  * Groq's free tier is token-per-minute limited, not request-rate limited, so
  * a 429 names exactly how long the caller must wait before the TPM window
- * clears -- e.g. "Please try again in 8.25s" -- and that can be well past
- * gemini.adapter.js's generic exponential backoff (max ~2.4s across 3
- * attempts), which just re-hits the same still-full window every time and
- * burns all retries without ever succeeding. Honor Groq's own number when it
- * gives one; fall back to the generic backoff for errors that don't.
+ * clears -- e.g. "Please try again in 8.25s" or, for a near-miss, "Please try
+ * again in 269.999999ms" -- and that can be well past gemini.adapter.js's
+ * generic exponential backoff (max ~2.4s across 3 attempts), which just
+ * re-hits the same still-full window every time and burns all retries
+ * without ever succeeding. Honor Groq's own number when it gives one; fall
+ * back to the generic backoff for errors that don't.
+ *
+ * Groq reports this in EITHER unit depending on how close the window is to
+ * clearing — ms for a sub-second wait, s otherwise. The unit suffix must be
+ * checked for "ms" before "s", since "ms" itself ends in "s" and would
+ * otherwise be misread as seconds (269.999999ms parsed as 269999.999ms
+ * instead of ~270ms), making every near-miss retry wait 1000x longer than
+ * it needed to.
  */
-function groqRetryAfterMs(err) {
-  const match = /try again in\s*([\d.]+)\s*s/i.exec(String(err?.message ?? ''));
-  if (!match) return null;
-  const seconds = Number(match[1]);
-  return Number.isFinite(seconds) ? Math.ceil(seconds * 1000) + 250 : null;
+export function groqRetryAfterMs(err) {
+  const msg = String(err?.message ?? '');
+  const msMatch = /try again in\s*([\d.]+)\s*ms/i.exec(msg);
+  if (msMatch) {
+    const ms = Number(msMatch[1]);
+    return Number.isFinite(ms) ? Math.ceil(ms) + 250 : null;
+  }
+  const sMatch = /try again in\s*([\d.]+)\s*s\b/i.exec(msg);
+  if (sMatch) {
+    const seconds = Number(sMatch[1]);
+    return Number.isFinite(seconds) ? Math.ceil(seconds * 1000) + 250 : null;
+  }
+  return null;
 }
 
 async function withRetry(operation, fn) {
