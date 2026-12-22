@@ -100,6 +100,15 @@ const envSchema = z.object({
   GOOGLE_OAUTH_CLIENT_ID: optionalString,
   GOOGLE_OAUTH_CLIENT_SECRET: optionalString,
   GOOGLE_OAUTH_REDIRECT_URI: optionalString,
+  // "Sign in with Google" on the app's own login/register screens (separate
+  // feature from the Calendar OAuth client above). These are the allowed
+  // `aud` values for the ID tokens the frontend's implicit/id_token flow
+  // hands back — a Web application OAuth client (for the Expo web build)
+  // and/or an Android OAuth client (package com.canares.aiassistant, with
+  // the app's signing SHA-1 registered). At least one must be set for the
+  // feature to work; POST /auth/google 503s while both are blank.
+  GOOGLE_SIGNIN_WEB_CLIENT_ID: optionalString,
+  GOOGLE_SIGNIN_ANDROID_CLIENT_ID: optionalString,
   // Outgoing email (verification codes, password resets, notification emails). Optional.
   SMTP_HOST: optionalString,
   SMTP_PORT: z.coerce.number().int().positive().default(587),

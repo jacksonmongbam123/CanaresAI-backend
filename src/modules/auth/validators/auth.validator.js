@@ -47,3 +47,10 @@ export const phoneOtpVerifySchema = z.object({
   code: z.string().min(4).max(10),
   name: z.string().min(1).max(100).optional(),
 });
+
+// A Google ID token (JWT) is comfortably over 100 characters in practice;
+// this floor is just to reject obviously-wrong input before it reaches
+// Google's tokeninfo endpoint.
+export const googleSignInSchema = z.object({
+  idToken: z.string().min(50),
+});

@@ -537,6 +537,84 @@ export const authService = {
     return { user: sanitizeUser(user), isNewUser, ...tokens };
   },
 
+  /** Verifies a Google ID token and signs the person in, creating their
+   *  account on first success — mirrors verifyPhoneOtp()/login() for
+   *  everything after identity is established. Uses Google's tokeninfo
+   *  endpoint rather than a client library: it's a plain signed-JWT check
+   *  (same trust model), and this codebase already talks to Google's APIs
+   *  with raw fetch elsewhere (see calendar.adapter.js). */
+  async googleSignIn(idToken, meta) {
+    const allowedAudiences = [env.GOOGLE_SIGNIN_WEB_CLIENT_ID, env.GOOGLE_SIGNIN_ANDROID_CLIENT_ID].filter(Boolean);
+    if (allowedAudiences.length === 0) {
+      throw new AppError(503, ERROR_CODES.SERVICE_UNAVAILABLE, 'Google sign-in is not configured on the backend yet');
+    }
+
+    let payload;
+    try {
+      const res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
+      if (!res.ok) {
+        throw new Error(`tokeninfo responded ${res.status}`);
+      }
+      payload = await res.json();
+    } catch (err) {
+      logger.warn('Google ID token verification failed', { error: err.message });
+      throw new AppError(401, ERROR_CODES.UNAUTHORIZED, 'Could not verify that Google sign-in — please try again');
+    }
+
+    if (!allowedAudiences.includes(payload.aud)) {
+      throw new AppError(401, ERROR_CODES.UNAUTHORIZED, 'This Google sign-in was not issued for this app');
+    }
+    if (!payload.email || payload.email_verified !== 'true') {
+      throw new AppError(401, ERROR_CODES.UNAUTHORIZED, 'Your Google account has no verified email to sign in with');
+    }
+
+    const normalizedEmail = payload.email.trim().toLowerCase();
+    let user = await UserRepository.findOne({ email: normalizedEmail });
+    let isNewUser = false;
+
+    if (!user) {
+      isNewUser = true;
+      const totalUsers = await UserRepository.count();
+      const role = totalUsers === 0 ? 'admin' : 'user';
+      // Google-only accounts never use a local password; this placeholder
+      // is unguessable and unused, same convention as phone sign-up above.
+      const passwordHash = await hashPassword(generateRandomToken(24));
+
+      user = await UserRepository.create({
+        email: normalizedEmail,
+        name: (payload.name && payload.name.trim()) || normalizedEmail.split('@')[0],
+        passwordHash,
+        role,
+        status: 'active',
+        emailVerified: true,
+        timezone: 'UTC',
+        locale: 'en-US',
+      });
+
+      await provisionNewUserDefaults(user, { emailEnabled: true });
+    } else if (!user.emailVerified) {
+      // Google already verified this address even if our own sign-up flow
+      // never got a code confirmed for it.
+      user = (await UserRepository.updateOne({ _id: user._id }, { emailVerified: true })) || user;
+    }
+
+    if (user.status !== 'active') {
+      throw new AppError(401, ERROR_CODES.UNAUTHORIZED, 'Account is not active');
+    }
+
+    const tokens = await issueSessionTokens(user, meta);
+    await auditService.record({
+      actorUserId: String(user._id),
+      action: isNewUser ? 'auth.google_signup' : 'auth.google_login',
+      targetType: 'session',
+      targetId: tokens.sessionId,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+    });
+
+    return { user: sanitizeUser(user), isNewUser, ...tokens };
+  },
+
   async getCurrentUser(userId) {
     const user = await UserRepository.findById(userId);
     if (!user) {

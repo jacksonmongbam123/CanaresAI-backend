@@ -112,6 +112,19 @@ export const authController = {
     }
   },
 
+  async googleSignIn(req, res, next) {
+    try {
+      const result = await authService.googleSignIn(req.body.idToken, {
+        userAgent: req.header('user-agent'),
+        ipAddress: req.ip,
+        requestId: req.requestId,
+      });
+      sendSuccess(res, result, result.isNewUser ? 201 : 200);
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async debugSmtp(req, res, next) {
     try {
       const result = await authService.testSmtp(req.query.to, req.query.key);
