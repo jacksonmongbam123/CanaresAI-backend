@@ -8,6 +8,52 @@ export const calendarAdapter = {
     );
   },
 
+  isGoogleSigninConfigured() {
+    return Boolean(env.GOOGLE_SIGNIN_WEB_CLIENT_ID && env.GOOGLE_SIGNIN_WEB_CLIENT_SECRET);
+  },
+
+  /**
+   * Exchanges the one-time serverAuthCode the app's native GoogleSignin
+   * (configured with offlineAccess + the calendar scope) hands back after
+   * the device's own account picker, for a refresh/access token pair — the
+   * native counterpart of exchangeGoogleCode below, used by
+   * /calendar/google/connect-native instead of the browser-redirect flow.
+   * redirect_uri is deliberately omitted: a serverAuthCode minted by a
+   * mobile/native flow (not a redirect) is exchanged with no redirect_uri
+   * at all, and Google rejects the exchange if one is sent.
+   */
+  async exchangeGoogleServerAuthCode(serverAuthCode) {
+    if (!this.isGoogleSigninConfigured()) {
+      throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Google Sign-In OAuth credentials are not configured');
+    }
+
+    const body = new URLSearchParams({
+      code: serverAuthCode,
+      client_id: env.GOOGLE_SIGNIN_WEB_CLIENT_ID,
+      client_secret: env.GOOGLE_SIGNIN_WEB_CLIENT_SECRET,
+      grant_type: 'authorization_code',
+    });
+
+    const res = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new AppError(502, ERROR_CODES.INTERNAL_ERROR, `Google server-auth-code exchange failed: ${errText}`);
+    }
+
+    const json = await res.json();
+    return {
+      accessToken: json.access_token,
+      refreshToken: json.refresh_token,
+      expiresIn: json.expires_in,
+      scope: json.scope,
+    };
+  },
+
   buildGoogleAuthUrl(state) {
     if (!env.GOOGLE_OAUTH_CLIENT_ID || !env.GOOGLE_OAUTH_REDIRECT_URI) {
       throw new AppError(

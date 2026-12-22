@@ -71,6 +71,15 @@ export const calendarController = {
     }
   },
 
+  async connectNative(req, res, next) {
+    try {
+      const connection = await calendarService.connectGoogleNative(req.user.id, req.body.serverAuthCode);
+      sendSuccess(res, { connected: true, connection });
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async sync(req, res, next) {
     try {
       const result = await calendarService.requestSync(req.user.id, req.requestId);

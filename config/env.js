@@ -109,6 +109,17 @@ const envSchema = z.object({
   // feature to work; POST /auth/google 503s while both are blank.
   GOOGLE_SIGNIN_WEB_CLIENT_ID: optionalString,
   GOOGLE_SIGNIN_ANDROID_CLIENT_ID: optionalString,
+  // Lets the native app connect Google Calendar via the device's own native
+  // Google Sign-In (no browser, no "Google hasn't verified this app" detour
+  // through the separate GOOGLE_OAUTH_* client above) instead of the
+  // server-redirect flow: the app requests the calendar scope and offline
+  // access from GoogleSignin, gets back a one-time serverAuthCode, and POSTs
+  // it to POST /calendar/google/connect-native, which exchanges it here for
+  // tokens — same Web OAuth client as GOOGLE_SIGNIN_WEB_CLIENT_ID above, so
+  // this is that client's secret (from its details page in Google Cloud
+  // Console), not a new client. /calendar/google/connect-native 503s while
+  // this or GOOGLE_SIGNIN_WEB_CLIENT_ID is blank.
+  GOOGLE_SIGNIN_WEB_CLIENT_SECRET: optionalString,
   // Outgoing email (verification codes, password resets, notification emails). Optional.
   SMTP_HOST: optionalString,
   SMTP_PORT: z.coerce.number().int().positive().default(587),

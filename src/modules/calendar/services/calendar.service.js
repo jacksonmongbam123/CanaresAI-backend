@@ -53,6 +53,59 @@ function findOverlappingEvents(candidateStart, candidateEnd, events, excludeEven
   });
 }
 
+/**
+ * Shared by both the browser-redirect flow (handleGoogleCallback) and the
+ * native-picker flow (connectGoogleNative): turns a fresh token-exchange
+ * result into a stored/updated CalendarConnection.
+ */
+async function saveGoogleConnection(userId, tokens) {
+  const expiresAt = new Date(Date.now() + (Number(tokens.expiresIn) || 3600) * 1000).toISOString();
+
+  const existing = await CalendarConnectionRepository.findOne({ userId, provider: 'google' });
+
+  // Google only returns a refresh token on first consent. Keep the stored one on a
+  // reconnect; an access token must never be saved in its place because it cannot refresh.
+  let encryptedRefreshToken;
+  if (tokens.refreshToken) {
+    encryptedRefreshToken = encryptSensitiveText(tokens.refreshToken);
+  } else if (existing?.encryptedRefreshToken) {
+    encryptedRefreshToken = existing.encryptedRefreshToken;
+  } else {
+    throw new AppError(
+      400,
+      ERROR_CODES.VALIDATION_ERROR,
+      'Google did not return a refresh token. Remove this app under your Google account permissions, then connect again.'
+    );
+  }
+
+  if (existing) {
+    const updated = await CalendarConnectionRepository.updateOne(
+      { _id: existing._id, userId },
+      {
+        encryptedRefreshToken,
+        accessToken: tokens.accessToken,
+        accessTokenExpiresAt: expiresAt,
+        status: 'active',
+      }
+    );
+    return updated ? sanitizeConnection(updated) : null;
+  }
+
+  const created = await CalendarConnectionRepository.create({
+    userId,
+    provider: 'google',
+    accountEmail: null,
+    encryptedRefreshToken,
+    accessToken: tokens.accessToken,
+    accessTokenExpiresAt: expiresAt,
+    syncToken: null,
+    status: 'active',
+    lastSyncedAt: null,
+  });
+
+  return sanitizeConnection(created);
+}
+
 export const calendarService = {
   async listEvents(userId) {
     const events = await CalendarEventRepository.findMany(
@@ -226,6 +279,7 @@ export const calendarService = {
     const connections = await CalendarConnectionRepository.findMany({ userId });
     return {
       googleOAuthConfigured: calendarAdapter.isGoogleConfigured(),
+      googleSigninConfigured: calendarAdapter.isGoogleSigninConfigured(),
       connections: connections.map(sanitizeConnection),
     };
   },
@@ -251,54 +305,19 @@ export const calendarService = {
     }
 
     const tokens = await calendarAdapter.exchangeGoogleCode(code);
-    const expiresAt = new Date(Date.now() + (Number(tokens.expiresIn) || 3600) * 1000).toISOString();
+    return saveGoogleConnection(payload.sub, tokens);
+  },
 
-    const existing = await CalendarConnectionRepository.findOne({
-      userId: payload.sub,
-      provider: 'google',
-    });
-
-    // Google only returns a refresh token on first consent. Keep the stored one on a
-    // reconnect; an access token must never be saved in its place because it cannot refresh.
-    let encryptedRefreshToken;
-    if (tokens.refreshToken) {
-      encryptedRefreshToken = encryptSensitiveText(tokens.refreshToken);
-    } else if (existing?.encryptedRefreshToken) {
-      encryptedRefreshToken = existing.encryptedRefreshToken;
-    } else {
-      throw new AppError(
-        400,
-        ERROR_CODES.VALIDATION_ERROR,
-        'Google did not return a refresh token. Remove this app under your Google account permissions, then connect again.'
-      );
-    }
-
-    if (existing) {
-      const updated = await CalendarConnectionRepository.updateOne(
-        { _id: existing._id, userId: payload.sub },
-        {
-          encryptedRefreshToken,
-          accessToken: tokens.accessToken,
-          accessTokenExpiresAt: expiresAt,
-          status: 'active',
-        }
-      );
-      return updated ? sanitizeConnection(updated) : null;
-    }
-
-    const created = await CalendarConnectionRepository.create({
-      userId: payload.sub,
-      provider: 'google',
-      accountEmail: null,
-      encryptedRefreshToken,
-      accessToken: tokens.accessToken,
-      accessTokenExpiresAt: expiresAt,
-      syncToken: null,
-      status: 'active',
-      lastSyncedAt: null,
-    });
-
-    return sanitizeConnection(created);
+  /**
+   * Native counterpart of handleGoogleCallback: the app's own native
+   * GoogleSignin account picker (no browser, see useGoogleCalendarConnect.ts
+   * in the frontend repo) hands back a one-time serverAuthCode instead of a
+   * redirect code+state pair — already tied to the authenticated user
+   * making this request, so there's no state parameter to verify.
+   */
+  async connectGoogleNative(userId, serverAuthCode) {
+    const tokens = await calendarAdapter.exchangeGoogleServerAuthCode(serverAuthCode);
+    return saveGoogleConnection(userId, tokens);
   },
 
   async requestSync(userId, requestId) {

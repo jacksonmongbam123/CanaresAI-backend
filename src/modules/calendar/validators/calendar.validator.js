@@ -19,3 +19,7 @@ export const updateEventSchema = z.object({
   recurrenceRule: z.string().max(200).nullable().optional(),
   status: z.enum(['confirmed', 'cancelled']).optional(),
 });
+
+export const connectGoogleNativeSchema = z.object({
+  serverAuthCode: z.string().min(1),
+});
