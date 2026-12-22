@@ -5,6 +5,17 @@ const reminderSchema = new Schema(
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     title: { type: String, required: true, trim: true },
     rawNaturalText: { type: String, default: null },
+    // Lets the Reminders tab group bill-type reminders (EMI/loan instalments,
+    // insurance premiums, utility bills) apart from everyday reminders.
+    // Defaults to 'general' so every pre-existing reminder keeps behaving the
+    // same, and is set either from the "New reminder" form's category picker
+    // or inferred by Gemini when the reminder is parsed from natural text.
+    category: {
+      type: String,
+      enum: ['general', 'emi', 'insurance', 'utility'],
+      default: 'general',
+      index: true,
+    },
     scheduledAtUtc: { type: Date, required: true, index: true },
     nextRunAt: { type: Date, default: null },
     timezone: { type: String, default: 'UTC' },

@@ -17,6 +17,7 @@ export function registerRemindersTools() {
         title: r.title,
         scheduledAtUtc: r.scheduledAtUtc,
         status: r.status,
+        category: r.category,
       }));
     },
     summarize(result) {
@@ -29,7 +30,10 @@ export function registerRemindersTools() {
     specialist: 'reminders',
     description:
       'Create a reminder for the user at a specific UTC time. Optionally recurring — pass ' +
-      'recurrenceRule for a reminder that repeats; omit it (or pass "none") for a one-off. Set ' +
+      'recurrenceRule for a reminder that repeats; omit it (or pass "none") for a one-off. Pass ' +
+      'category "emi" for a loan/EMI/credit-card instalment, "insurance" for an insurance premium, ' +
+      'or "utility" for an electricity/water/gas/broadband/phone/DTH bill, so it shows up grouped ' +
+      'with the user\'s other bill reminders; omit it (or pass "general") for anything else. Set ' +
       'callEscalationEnabled true when the user wants to be called if they miss it (e.g. "remind me ... ' +
       'and call me if I don\'t see it") — escalationDelaySeconds controls how long it waits for the ' +
       'reminder notification to be read before placing that call (default 60s).',
@@ -40,6 +44,7 @@ export function registerRemindersTools() {
       scheduledAtUtc: z.string().datetime({ offset: true }),
       timezone: z.string().min(1),
       recurrenceRule: z.enum(['none', 'daily', 'weekly', 'monthly']).optional(),
+      category: z.enum(['general', 'emi', 'insurance', 'utility']).optional(),
       callEscalationEnabled: z.boolean().optional(),
       escalationDelaySeconds: z.number().int().min(10).max(3600).optional(),
     }),
@@ -50,6 +55,7 @@ export function registerRemindersTools() {
         title: reminder.title,
         scheduledAtUtc: reminder.scheduledAtUtc,
         recurrenceRule: reminder.recurrenceRule,
+        category: reminder.category,
       };
     },
     async verify(ctx, args, result) {
@@ -70,7 +76,8 @@ export function registerRemindersTools() {
     name: 'reminders.update',
     specialist: 'reminders',
     description:
-      'Update one of the user\'s reminders by id — title, scheduled time, timezone, recurrence, or status. Only the fields provided are changed.',
+      'Update one of the user\'s reminders by id — title, scheduled time, timezone, recurrence, ' +
+      'category (general/emi/insurance/utility), or status. Only the fields provided are changed.',
     risk: 'write',
     idempotent: false,
     args: z.object({
@@ -79,6 +86,7 @@ export function registerRemindersTools() {
       scheduledAtUtc: z.string().datetime({ offset: true }).optional(),
       timezone: z.string().min(1).optional(),
       recurrenceRule: z.enum(['none', 'daily', 'weekly', 'monthly']).optional(),
+      category: z.enum(['general', 'emi', 'insurance', 'utility']).optional(),
       status: z.enum(['scheduled', 'completed', 'cancelled']).optional(),
       callEscalationEnabled: z.boolean().optional(),
       escalationDelaySeconds: z.number().int().min(10).max(3600).optional(),

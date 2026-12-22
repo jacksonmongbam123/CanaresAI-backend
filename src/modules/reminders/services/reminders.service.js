@@ -30,13 +30,22 @@ const parsedReminderSchema = {
       type: Type.STRING,
       description: 'One of: none, daily, weekly, monthly',
     },
+    category: {
+      type: Type.STRING,
+      description:
+        "One of: general, emi, insurance, utility. 'emi' for a loan/EMI/credit-card instalment " +
+        "payment, 'insurance' for an insurance premium, 'utility' for an electricity/water/gas/" +
+        "broadband/phone/DTH/other utility bill, otherwise 'general'.",
+    },
     ambiguityNote: {
       type: Type.STRING,
       description: 'Empty string if unambiguous, or brief note explaining assumed time/date.',
     },
   },
-  required: ['title', 'scheduledAtUtc', 'localDateTime', 'recurrenceRule', 'ambiguityNote'],
+  required: ['title', 'scheduledAtUtc', 'localDateTime', 'recurrenceRule', 'category', 'ambiguityNote'],
 };
+
+const REMINDER_CATEGORIES = ['general', 'emi', 'insurance', 'utility'];
 
 export function computeNextOccurrenceDate(currentIso, recurrenceRule) {
   if (recurrenceRule === 'none') return null;
@@ -259,7 +268,7 @@ export const remindersService = {
       `Current reference UTC instant: ${nowUtc}`,
       `User IANA timezone: ${timezone}`,
       `Natural language reminder request: "${text}"`,
-      'Extract the reminder title, resolve the exact target instant into an ISO 8601 UTC timestamp (scheduledAtUtc ending in Z) accounting for the user timezone, detect recurrence (none, daily, weekly, monthly), and note any ambiguity.',
+      'Extract the reminder title, resolve the exact target instant into an ISO 8601 UTC timestamp (scheduledAtUtc ending in Z) accounting for the user timezone, detect recurrence (none, daily, weekly, monthly), classify its category (general, emi, insurance, utility), and note any ambiguity.',
     ].join('\n');
 
     const res = await aiGateway.generateStructuredOutput(parsedReminderSchema, prompt, {
@@ -277,6 +286,7 @@ export const remindersService = {
     const validRecurrence = ['none', 'daily', 'weekly', 'monthly'].includes(res.output.recurrenceRule)
       ? res.output.recurrenceRule
       : 'none';
+    const validCategory = REMINDER_CATEGORIES.includes(res.output.category) ? res.output.category : 'general';
 
     return {
       title: res.output.title,
@@ -285,6 +295,7 @@ export const remindersService = {
       localDateTime: res.output.localDateTime,
       timezone,
       recurrenceRule: validRecurrence,
+      category: validCategory,
       ambiguityNote: res.output.ambiguityNote || null,
     };
   },
@@ -313,6 +324,7 @@ export const remindersService = {
       // omitted recurrenceRule must already be 'none' by the time it gets
       // here to behave the same on both backends.
       recurrenceRule: input.recurrenceRule ?? 'none',
+      category: REMINDER_CATEGORIES.includes(input.category) ? input.category : 'general',
       status: 'scheduled',
       completedAt: null,
       callEscalationEnabled: Boolean(input.callEscalationEnabled),
