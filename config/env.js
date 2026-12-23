@@ -81,6 +81,16 @@ const envSchema = z.object({
   // whatsapp-bridge.service.js) — the run itself is still visible in-app.
   WHATSAPP_AGENT_TEMPLATE_NAME: optionalString,
   WHATSAPP_AGENT_TEMPLATE_LANG: z.string().trim().default('en_US'),
+  // Meta Embedded Signup — lets a customer business connect their own WABA
+  // through our app instead of us hand-configuring one number per customer
+  // (see whatsapp-embedded-signup.service.js). APP_ID is public (shipped to
+  // the frontend to init the Facebook JS SDK); APP_SECRET above is reused to
+  // exchange the signup `code` for a token. CONFIG_ID is the Embedded Signup
+  // configuration created in Meta Business Settings > Accounts > WhatsApp
+  // Accounts, which decides what the signup flow itself lets the customer do
+  // (share an existing WABA vs create a new one, which fields are collected).
+  WHATSAPP_APP_ID: optionalString,
+  WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID: optionalString,
   TWILIO_ACCOUNT_SID: optionalString,
   TWILIO_AUTH_TOKEN: optionalString,
   TWILIO_WEBHOOK_SECRET: optionalString,
@@ -194,6 +204,15 @@ export const env = {
   HAS_RESEND: Boolean(raw.RESEND_API_KEY && raw.SMTP_FROM),
   HAS_RAZORPAY: Boolean(raw.RAZORPAY_KEY_ID && raw.RAZORPAY_KEY_SECRET),
   HAS_WHATSAPP: Boolean(raw.WHATSAPP_ACCESS_TOKEN && raw.WHATSAPP_PHONE_NUMBER_ID),
+  // The System User token (WHATSAPP_ACCESS_TOKEN) is reused across every
+  // customer WABA connected via Embedded Signup — Meta grants it access to
+  // each one as part of the signup flow, so no per-customer token is stored.
+  HAS_WHATSAPP_EMBEDDED_SIGNUP: Boolean(
+    raw.WHATSAPP_ACCESS_TOKEN &&
+      raw.WHATSAPP_APP_ID &&
+      raw.WHATSAPP_APP_SECRET &&
+      raw.WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID
+  ),
   HAS_TWILIO: Boolean(raw.TWILIO_ACCOUNT_SID && raw.TWILIO_AUTH_TOKEN),
   HAS_TWILIO_VERIFY: Boolean(raw.TWILIO_ACCOUNT_SID && raw.TWILIO_AUTH_TOKEN && raw.TWILIO_VERIFY_SERVICE_SID),
   // wss:// derived from APP_URL (http->ws, https->wss) when not explicitly set.

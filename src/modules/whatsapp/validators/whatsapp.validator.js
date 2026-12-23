@@ -27,3 +27,16 @@ export const linkNotificationsSchema = z.object({
   notifyOnRunCompleted: z.boolean().optional(),
   notifyOnApprovalRequired: z.boolean().optional(),
 });
+
+/**
+ * What the Embedded Signup page sends once Meta's popup finishes: `code`
+ * comes from FB.login's own callback, `wabaId`/`phoneNumberId` from the
+ * separate 'WA_EMBEDDED_SIGNUP' postMessage event Meta's iframe sends the
+ * page — see whatsapp-embedded-signup.service.js's doc comment for why both
+ * are required.
+ */
+export const embeddedSignupCompleteSchema = z.object({
+  code: z.string().trim().min(1),
+  wabaId: z.string().trim().min(1),
+  phoneNumberId: z.string().trim().min(1),
+});

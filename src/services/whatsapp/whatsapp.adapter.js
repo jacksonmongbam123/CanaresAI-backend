@@ -66,12 +66,30 @@ function assertConfigured() {
   }
 }
 
-async function callGraph(path, { method = 'POST', body } = {}) {
-  assertConfigured();
+function assertEmbeddedSignupConfigured() {
+  if (!env.HAS_WHATSAPP_EMBEDDED_SIGNUP) {
+    throw new AppError(
+      503,
+      ERROR_CODES.SERVICE_UNAVAILABLE,
+      'Embedded Signup is not configured. Set WHATSAPP_APP_ID, WHATSAPP_APP_SECRET, ' +
+        'WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID and WHATSAPP_ACCESS_TOKEN.'
+    );
+  }
+}
+
+/**
+ * `token` defaults to the configured System User token, but a caller
+ * mid-signup (see whatsapp-embedded-signup.service.js) may pass the token
+ * just returned by the code exchange instead, before anything has been
+ * saved for the connecting tenant — so this cannot simply read
+ * env.WHATSAPP_ACCESS_TOKEN unconditionally.
+ */
+async function callGraph(path, { method = 'POST', body, token, skipConfiguredCheck = false } = {}) {
+  if (!skipConfiguredCheck) assertConfigured();
   const res = await fetch(graphUrl(path), {
     method,
     headers: {
-      Authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}`,
+      Authorization: `Bearer ${token ?? env.WHATSAPP_ACCESS_TOKEN}`,
       'Content-Type': 'application/json',
     },
     body: body ? JSON.stringify(body) : undefined,
@@ -227,6 +245,74 @@ export const whatsappAdapter = {
     }
     const buffer = Buffer.from(await res.arrayBuffer());
     return { buffer, mimeType: meta.mime_type || res.headers.get('content-type') || 'application/octet-stream' };
+  },
+
+  // --- Embedded Signup (whatsapp-embedded-signup.service.js) ---
+
+  /**
+   * Exchanges the `code` the Facebook JS SDK returned (FB.login's callback)
+   * for an access token. Unlike every other call in this file, this one is
+   * not Bearer-authenticated — the app secret in the query string IS the
+   * credential — so it does not go through callGraph.
+   *
+   * The returned token belongs to whichever user/system-user just completed
+   * signup and is used only for the two calls right after it (subscribing
+   * the webhook, registering the number); ongoing sends/receives for this
+   * tenant go through the long-lived System User token configured as
+   * WHATSAPP_ACCESS_TOKEN instead, which Meta already granted access to this
+   * WABA as part of the signup itself.
+   */
+  async exchangeEmbeddedSignupCode(code) {
+    assertEmbeddedSignupConfigured();
+    const url = new URL(graphUrl('oauth/access_token'));
+    url.searchParams.set('client_id', env.WHATSAPP_APP_ID);
+    url.searchParams.set('client_secret', env.WHATSAPP_APP_SECRET);
+    url.searchParams.set('code', code);
+
+    const res = await fetch(url, { method: 'GET', signal: AbortSignal.timeout(20_000) });
+    const payload = await res.json().catch(() => null);
+    if (!res.ok || !payload?.access_token) {
+      const err = payload?.error ?? {};
+      logger.warn({ message: 'Embedded Signup code exchange failed', status: res.status, metaMessage: err.message });
+      throw new AppError(
+        502,
+        ERROR_CODES.MESSAGING_PROVIDER_ERROR,
+        `WhatsApp Embedded Signup: ${err.message || `HTTP ${res.status}`}`
+      );
+    }
+    return payload.access_token;
+  },
+
+  /** Points Meta's webhook delivery for this WABA at our one app-level webhook URL. */
+  async subscribeWabaWebhook(wabaId, token) {
+    assertEmbeddedSignupConfigured();
+    return callGraph(`${wabaId}/subscribed_apps`, { token, skipConfiguredCheck: true });
+  },
+
+  /**
+   * Required once per newly-connected number before it can send/receive —
+   * Meta calls this "registering" the number for Cloud API (distinct from
+   * on-premise/BSP migration, which this app does not do). A number already
+   * registered answers with an error naming that, which the caller treats as
+   * success rather than a real failure (see whatsapp-embedded-signup.service.js).
+   */
+  async registerPhoneNumber(phoneNumberId, pin, token) {
+    assertEmbeddedSignupConfigured();
+    return callGraph(`${phoneNumberId}/register`, {
+      token,
+      skipConfiguredCheck: true,
+      body: { messaging_product: 'whatsapp', pin },
+    });
+  },
+
+  /** verified_name/display_phone_number for the record we save after signup. */
+  async getPhoneNumberDetails(phoneNumberId, token) {
+    assertEmbeddedSignupConfigured();
+    return callGraph(`${phoneNumberId}?fields=verified_name,display_phone_number`, {
+      method: 'GET',
+      token,
+      skipConfiguredCheck: true,
+    });
   },
 };
 

@@ -1,0 +1,366 @@
+diff --git a/src/modules/call-assistant/models/callAssistant.model.js b/src/modules/call-assistant/models/callAssistant.model.js
+index 4379f98..74b190e 100644
+--- a/src/modules/call-assistant/models/callAssistant.model.js
++++ b/src/modules/call-assistant/models/callAssistant.model.js
+@@ -26,6 +26,18 @@ const callSettingsSchema = new Schema(
+       type: [String],
+       default: ['check_calendar_availability', 'take_message', 'create_reminder'],
+     },
++    // Twilio subaccount this user's number lives under, provisioned by
++    // subaccountProvisioning.service.js when CanaresAI is resold to a
++    // separate customer business. Absent for anyone still sharing the
++    // single main-account number (today's single-tenant default).
++    telephonySubaccountSid: { type: String, default: null },
++    telephonyAuthTokenEncrypted: { type: String, default: null },
++    telephonyPhoneNumberSid: { type: String, default: null },
++    telephonyStatus: {
++      type: String,
++      enum: ['none', 'provisioning', 'active', 'failed', 'closed'],
++      default: 'none',
++    },
+   },
+   { timestamps: true }
+ );
+diff --git a/src/modules/calls/services/calls.service.js b/src/modules/calls/services/calls.service.js
+index e7f907c..3ee4807 100644
+--- a/src/modules/calls/services/calls.service.js
++++ b/src/modules/calls/services/calls.service.js
+@@ -12,6 +12,7 @@ import { CallSettingsRepository } from '../../call-assistant/callAssistant.repos
+ import { callAssistantService } from '../../call-assistant/services/callAssistant.service.js';
+ import { remindersService } from '../../reminders/services/reminders.service.js';
+ import { callConversationService } from './callConversation.service.js';
++import { decryptSensitiveText } from '../../../utils/crypto.js';
+ import {
+   CallContactRepository,
+   CallEventRepository,
+@@ -22,6 +23,28 @@ import {
+ 
+ const LATEST_SUMMARY = { sort: { analysisVersion: -1 } };
+ 
++/**
++ * The auth token a webhook for this call/number was actually signed with. A
++ * Twilio subaccount's webhooks are signed with its own auth token, never the
++ * main account's (see subaccountProvisioning.service.js), so this must be
++ * resolved before verifyTwilioSignature runs. Returns undefined — falling
++ * back to the global TWILIO_AUTH_TOKEN — for a number still on the shared
++ * main account (today's single-tenant default).
++ */
++function decryptTenantToken(settings) {
++  return settings?.telephonyAuthTokenEncrypted
++    ? decryptSensitiveText(settings.telephonyAuthTokenEncrypted)
++    : undefined;
++}
++
++async function resolveAuthTokenByCallSid(callSid) {
++  if (!callSid) return undefined;
++  const call = await CallRepository.findOne({ providerCallId: callSid });
++  if (!call) return undefined;
++  const settings = await CallSettingsRepository.findOne({ userId: call.userId });
++  return decryptTenantToken(settings);
++}
++
+ /** One transcript per call: later text (recording transcription, provider callback) replaces earlier text. */
+ export async function upsertCallTranscript(call, text, turns) {
+   const callId = String(call._id);
+@@ -316,10 +339,24 @@ export const callsService = {
+   },
+ 
+   async handleIncomingWebhook(params) {
++    // This fires both for a fresh inbound call (tenant found by the dialled
++    // "To" number) and for Twilio reporting an outbound call we placed being
++    // answered (tenant found by the existing outbound Call record) — resolve
++    // whichever applies before verifying, since a subaccount's webhooks are
++    // signed with its own auth token, not the main account's.
++    const callSidForAuth = String(params.payload.CallSid || '');
++    const outboundForAuth = callSidForAuth
++      ? await CallRepository.findOne({ providerCallId: callSidForAuth, direction: 'outbound' })
++      : null;
++    const settingsForAuth = outboundForAuth
++      ? await CallSettingsRepository.findOne({ userId: outboundForAuth.userId })
++      : await CallSettingsRepository.findOne({ assignedPhoneNumber: String(params.payload.To || '') });
++
+     const validSig = telephonyAdapter.verifyTwilioSignature({
+       url: params.url,
+       payload: params.payload,
+       signatureHeader: params.signatureHeader,
++      authToken: decryptTenantToken(settingsForAuth),
+     });
+     if (!validSig) {
+       throw new AppError(401, ERROR_CODES.WEBHOOK_VERIFICATION_FAILED, 'Invalid telephony webhook signature');
+@@ -459,6 +496,7 @@ export const callsService = {
+         url: params.url,
+         payload: params.payload,
+         signatureHeader: params.signatureHeader,
++        authToken: await resolveAuthTokenByCallSid(String(params.payload.CallSid || '')),
+       })
+     ) {
+       throw new AppError(401, ERROR_CODES.WEBHOOK_VERIFICATION_FAILED, 'Invalid telephony webhook signature');
+@@ -498,6 +536,7 @@ export const callsService = {
+         url: params.url,
+         payload: params.payload,
+         signatureHeader: params.signatureHeader,
++        authToken: await resolveAuthTokenByCallSid(String(params.payload.CallSid || '')),
+       })
+     ) {
+       throw new AppError(401, ERROR_CODES.WEBHOOK_VERIFICATION_FAILED, 'Invalid telephony webhook signature');
+@@ -571,6 +610,7 @@ export const callsService = {
+         url: params.url,
+         payload: params.payload,
+         signatureHeader: params.signatureHeader,
++        authToken: await resolveAuthTokenByCallSid(String(params.payload.CallSid || '')),
+       })
+     ) {
+       throw new AppError(401, ERROR_CODES.WEBHOOK_VERIFICATION_FAILED, 'Invalid telephony webhook signature');
+@@ -600,6 +640,7 @@ export const callsService = {
+         url: params.url,
+         payload: params.payload,
+         signatureHeader: params.signatureHeader,
++        authToken: await resolveAuthTokenByCallSid(String(params.payload.CallSid || '')),
+       })
+     ) {
+       throw new AppError(401, ERROR_CODES.WEBHOOK_VERIFICATION_FAILED, 'Invalid telephony webhook signature');
+diff --git a/src/services/telephony/subaccountProvisioning.service.js b/src/services/telephony/subaccountProvisioning.service.js
+new file mode 100644
+index 0000000..b022894
+--- /dev/null
++++ b/src/services/telephony/subaccountProvisioning.service.js
+@@ -0,0 +1,153 @@
++import { env } from '../../../config/env.js';
++import { AppError, ERROR_CODES } from '../../constants/errors.js';
++import { logger } from '../../utils/logger.js';
++import { encryptSensitiveText } from '../../utils/crypto.js';
++import { CallSettingsRepository } from '../../modules/call-assistant/callAssistant.repository.js';
++
++const API = 'https://api.twilio.com/2010-04-01';
++
++function assertMainAccountConfigured() {
++  if (!env.TWILIO_ACCOUNT_SID || !env.TWILIO_AUTH_TOKEN) {
++    throw new AppError(
++      503,
++      ERROR_CODES.SERVICE_UNAVAILABLE,
++      'Twilio is not configured. Set TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN.'
++    );
++  }
++}
++
++function basicAuth(sid, token) {
++  return `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`;
++}
++
++function toForm(body) {
++  const params = new URLSearchParams();
++  for (const [key, value] of Object.entries(body)) {
++    if (value === undefined || value === null || value === '') continue;
++    params.set(key, String(value));
++  }
++  return params;
++}
++
++/** Plain fetch + HTTP Basic Auth, matching twilioRestAdapter — no `twilio` SDK dependency. */
++async function twilioRequest(path, { method = 'GET', auth, body } = {}) {
++  const res = await fetch(`${API}${path}`, {
++    method,
++    headers: {
++      Authorization: auth,
++      ...(body ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
++    },
++    body: body ? toForm(body) : undefined,
++    signal: AbortSignal.timeout(20_000),
++  });
++  const payload = await res.json().catch(() => null);
++  if (!res.ok) {
++    const message = payload?.message || `Twilio request failed with HTTP ${res.status}`;
++    logger.warn({
++      message: 'Twilio subaccount provisioning request rejected',
++      path,
++      status: res.status,
++      code: payload?.code,
++      twilioMessage: payload?.message,
++    });
++    throw new AppError(
++      502,
++      ERROR_CODES.MESSAGING_PROVIDER_ERROR,
++      payload?.code ? `(#${payload.code}) ${message}` : message
++    );
++  }
++  return payload;
++}
++
++export const subaccountProvisioningService = {
++  /**
++   * One Twilio subaccount per customer business, created under CAPL's own
++   * main (reseller) account — this is what lets CanaresAI be resold to
++   * separate companies instead of every customer sharing the one number
++   * twilioRestAdapter and telephony.adapter.js use today. Each subaccount
++   * gets its own number, usage and billing data, and can be suspended or
++   * closed independently without touching anyone else's.
++   *
++   * `userId` stays today's tenant boundary — CallSettings is already 1:1
++   * per user, so no separate Organization/Business record is introduced;
++   * one CanaresAI login is one resold customer business.
++   */
++  async provisionForUser(userId, { friendlyName, country = 'IN', areaCode } = {}) {
++    assertMainAccountConfigured();
++
++    const existing = await CallSettingsRepository.findOne({ userId });
++    if (existing?.telephonyStatus === 'active') {
++      return { phoneNumber: existing.assignedPhoneNumber, subaccountSid: existing.telephonySubaccountSid };
++    }
++    await CallSettingsRepository.updateOne({ userId }, { telephonyStatus: 'provisioning' }, { upsert: true });
++
++    try {
++      const mainAuth = basicAuth(env.TWILIO_ACCOUNT_SID, env.TWILIO_AUTH_TOKEN);
++      const sub = await twilioRequest('/Accounts.json', {
++        method: 'POST',
++        auth: mainAuth,
++        body: { FriendlyName: friendlyName || `customer-${userId}` },
++      });
++      const subAuth = basicAuth(sub.sid, sub.auth_token);
++
++      const search = await twilioRequest(
++        `/Accounts/${sub.sid}/AvailablePhoneNumbers/${country}/Local.json${
++          areaCode ? `?AreaCode=${areaCode}` : ''
++        }`,
++        { auth: subAuth }
++      );
++      const candidate = search.available_phone_numbers?.[0];
++      if (!candidate) {
++        throw new AppError(
++          502,
++          ERROR_CODES.MESSAGING_PROVIDER_ERROR,
++          `No available Twilio numbers for ${country}${areaCode ? ` area ${areaCode}` : ''}`
++        );
++      }
++
++      const number = await twilioRequest(`/Accounts/${sub.sid}/IncomingPhoneNumbers.json`, {
++        method: 'POST',
++        auth: subAuth,
++        body: {
++          PhoneNumber: candidate.phone_number,
++          VoiceUrl: `${env.APP_URL}/telephony/incoming`,
++          VoiceMethod: 'POST',
++          StatusCallback: `${env.APP_URL}/telephony/status`,
++          StatusCallbackMethod: 'POST',
++        },
++      });
++
++      await CallSettingsRepository.updateOne(
++        { userId },
++        {
++          assignedPhoneNumber: number.phone_number,
++          telephonySubaccountSid: sub.sid,
++          telephonyAuthTokenEncrypted: encryptSensitiveText(sub.auth_token),
++          telephonyPhoneNumberSid: number.sid,
++          telephonyStatus: 'active',
++        }
++      );
++      return { phoneNumber: number.phone_number, subaccountSid: sub.sid };
++    } catch (err) {
++      await CallSettingsRepository.updateOne({ userId }, { telephonyStatus: 'failed' });
++      throw err;
++    }
++  },
++
++  /** Releases the number and closes the subaccount when a customer offboards. */
++  async closeForUser(userId) {
++    assertMainAccountConfigured();
++    const settings = await CallSettingsRepository.findOne({ userId });
++    if (!settings?.telephonySubaccountSid) return;
++    const mainAuth = basicAuth(env.TWILIO_ACCOUNT_SID, env.TWILIO_AUTH_TOKEN);
++    await twilioRequest(`/Accounts/${settings.telephonySubaccountSid}.json`, {
++      method: 'POST',
++      auth: mainAuth,
++      body: { Status: 'closed' },
++    });
++    await CallSettingsRepository.updateOne(
++      { userId },
++      { telephonyStatus: 'closed', assignedPhoneNumber: null }
++    );
++  },
++};
+diff --git a/src/services/telephony/telephony.adapter.js b/src/services/telephony/telephony.adapter.js
+index 0e8508b..b96a6e3 100644
+--- a/src/services/telephony/telephony.adapter.js
++++ b/src/services/telephony/telephony.adapter.js
+@@ -26,8 +26,15 @@ function twiml(...lines) {
+ }
+ 
+ export const telephonyAdapter = {
++  /**
++   * `params.authToken`, when given, is the owning tenant's own Twilio
++   * (sub)account auth token — resolved by the caller before this is invoked,
++   * since each subaccount's webhooks are signed with its own token, not the
++   * main account's. Falls back to the single global token for numbers still
++   * on the shared main account (today's default, pre-reseller).
++   */
+   verifyTwilioSignature(params) {
+-    const secret = env.TWILIO_AUTH_TOKEN || env.TWILIO_WEBHOOK_SECRET;
++    const secret = params.authToken || env.TWILIO_AUTH_TOKEN || env.TWILIO_WEBHOOK_SECRET;
+     if (!secret) {
+       return env.NODE_ENV !== 'production';
+     }
+@@ -143,14 +150,23 @@ export const telephonyAdapter = {
+     return env.NODE_ENV !== 'production' && ['localhost', '127.0.0.1'].includes(url.hostname);
+   },
+ 
+-  /** Downloads a finished call recording as MP3. Twilio needs HTTP basic auth unless disabled on the account. */
+-  async downloadRecording(recordingUrl, maxBytes = 25 * 1024 * 1024) {
++  /**
++   * Downloads a finished call recording as MP3. Twilio needs HTTP basic auth
++   * unless disabled on the account. `accountSid`/`authToken`, when given,
++   * are the owning tenant's own subaccount credentials — a subaccount's
++   * recordings aren't reachable with the main account's credentials alone
++   * once the number lives under a subaccount. Falls back to the main
++   * account's credentials for numbers still on the shared default.
++   */
++  async downloadRecording(recordingUrl, { accountSid, authToken, maxBytes = 25 * 1024 * 1024 } = {}) {
+     if (!this.isAllowedRecordingUrl(recordingUrl)) {
+       throw new Error('Recording URL is not a Twilio address');
+     }
++    const sid = accountSid || env.TWILIO_ACCOUNT_SID;
++    const token = authToken || env.TWILIO_AUTH_TOKEN;
+     const headers = {};
+-    if (env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN) {
+-      headers.Authorization = `Basic ${Buffer.from(`${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`).toString('base64')}`;
++    if (sid && token) {
++      headers.Authorization = `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`;
+     }
+     const res = await fetch(`${recordingUrl}.mp3`, { headers, signal: AbortSignal.timeout(30_000) });
+     if (!res.ok) {
+diff --git a/src/workers/call-analysis.worker.js b/src/workers/call-analysis.worker.js
+index a05a998..3045c41 100644
+--- a/src/workers/call-analysis.worker.js
++++ b/src/workers/call-analysis.worker.js
+@@ -2,12 +2,14 @@ import { Type } from '@google/genai';
+ import { SOCKET_EVENTS } from '../constants/events.js';
+ import { CallRepository, CallSummaryRepository, CallTranscriptRepository } from '../modules/calls/calls.repository.js';
+ import { upsertCallTranscript } from '../modules/calls/services/calls.service.js';
++import { CallSettingsRepository } from '../modules/call-assistant/callAssistant.repository.js';
+ import { aiGateway } from '../services/ai/ai.gateway.js';
+ import { notificationService } from '../services/email/notification.service.js';
+ import { storageService } from '../services/storage/storage.service.js';
+ import { telephonyAdapter } from '../services/telephony/telephony.adapter.js';
+ import { emitToUser } from '../sockets/events.js';
+ import { logger } from '../utils/logger.js';
++import { decryptSensitiveText } from '../utils/crypto.js';
+ 
+ const callSummarySchema = {
+   type: Type.OBJECT,
+@@ -24,7 +26,16 @@ const callSummarySchema = {
+ /** Downloads the caller's recorded message, keeps a private copy and turns it into a transcript. */
+ async function ingestRecording(call, recordingUrl, requestId) {
+   const userId = String(call.userId);
+-  const audio = await telephonyAdapter.downloadRecording(recordingUrl);
++  // A subaccount's recordings are reachable only with that subaccount's own
++  // credentials, not the main account's, once the number has been
++  // provisioned under one (see subaccountProvisioning.service.js).
++  const settings = await CallSettingsRepository.findOne({ userId });
++  const audio = await telephonyAdapter.downloadRecording(recordingUrl, {
++    accountSid: settings?.telephonySubaccountSid || undefined,
++    authToken: settings?.telephonyAuthTokenEncrypted
++      ? decryptSensitiveText(settings.telephonyAuthTokenEncrypted)
++      : undefined,
++  });
+ 
+   const { storageKey } = await storageService.uploadPrivateObject({
+     userId,

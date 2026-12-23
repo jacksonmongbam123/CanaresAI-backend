@@ -4,6 +4,7 @@ import { validate } from '../../middleware/validate.js';
 import { whatsappController } from './controllers/whatsapp.controller.js';
 import {
   conversationParamsSchema,
+  embeddedSignupCompleteSchema,
   linkNotificationsSchema,
   requestLinkSchema,
   sendMessageSchema,
@@ -30,6 +31,18 @@ router.patch(
   '/link/notifications',
   validate({ body: linkNotificationsSchema }),
   whatsappController.updateLinkNotifications
+);
+
+// Meta Embedded Signup: a customer business connecting their own WABA
+// through CanaresAI. /config has no secrets in it — it's what the signup
+// page (hosted separately, see whatsapp-embedded-signup.service.js) reads
+// to initialise the Facebook JS SDK.
+router.get('/embedded-signup/config', whatsappController.embeddedSignupConfig);
+router.get('/embedded-signup/accounts', whatsappController.listEmbeddedSignupAccounts);
+router.post(
+  '/embedded-signup/complete',
+  validate({ body: embeddedSignupCompleteSchema }),
+  whatsappController.completeEmbeddedSignup
 );
 
 export default router;

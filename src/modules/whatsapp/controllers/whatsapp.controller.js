@@ -2,6 +2,7 @@ import { sendSuccess } from '../../../utils/response.js';
 import { whatsappAdapter } from '../../../services/whatsapp/whatsapp.adapter.js';
 import { whatsappService } from '../services/whatsapp.service.js';
 import { whatsappLinkService } from '../services/whatsapp-link.service.js';
+import { whatsappEmbeddedSignupService } from '../services/whatsapp-embedded-signup.service.js';
 import { logger } from '../../../utils/logger.js';
 
 /** Never return codeHash/pendingPhone-internals to the client. */
@@ -83,6 +84,37 @@ export const whatsappController = {
     try {
       const link = await whatsappLinkService.updateNotificationPrefs(req.user.id, req.body);
       sendSuccess(res, { link: sanitizeLink(link) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /** What the signup page needs to init the Facebook JS SDK — no secret in it. */
+  embeddedSignupConfig(_req, res, next) {
+    try {
+      sendSuccess(res, whatsappEmbeddedSignupService.publicConfig());
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /** Every WhatsApp number the caller's account has connected via Embedded Signup. */
+  async listEmbeddedSignupAccounts(req, res, next) {
+    try {
+      sendSuccess(res, { accounts: await whatsappEmbeddedSignupService.listForUser(req.user.id) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /** Finishes the signup Meta's popup started: subscribe + register + save. */
+  async completeEmbeddedSignup(req, res, next) {
+    try {
+      const account = await whatsappEmbeddedSignupService.completeSignup({
+        userId: req.user.id,
+        ...req.body,
+      });
+      sendSuccess(res, { account }, 201);
     } catch (err) {
       next(err);
     }
