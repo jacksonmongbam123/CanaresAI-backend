@@ -3,28 +3,74 @@ import { env } from '../../../config/env.js';
 import { AppError, ERROR_CODES } from '../../constants/errors.js';
 import { logger } from '../../utils/logger.js';
 
-let cachedAiClient = null;
+/**
+ * GEMINI_API_KEY may hold more than one key, comma-separated — e.g. several
+ * free-tier keys from different Google accounts/projects. Each key's quota is
+ * tracked by Google per-key, so one exhausted key doesn't need to take the
+ * whole feature down if another configured key still has headroom. A single
+ * key keeps working exactly as before (parses to a one-element list).
+ */
+function parseApiKeys() {
+  const raw = process.env.GEMINI_API_KEY || env.GEMINI_API_KEY;
+  if (!raw || raw === 'MY_GEMINI_API_KEY') return [];
+  return raw
+    .split(',')
+    .map((k) => k.trim())
+    .filter(Boolean);
+}
+
+const apiKeys = parseApiKeys();
+const clientCache = new Map();
+let activeKeyIndex = 0;
+
+function clientForKey(index) {
+  if (!clientCache.has(index)) {
+    clientCache.set(
+      index,
+      new GoogleGenAI({
+        apiKey: apiKeys[index],
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      })
+    );
+  }
+  return clientCache.get(index);
+}
 
 function getGeminiClient() {
-  const apiKey = process.env.GEMINI_API_KEY || env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+  if (apiKeys.length === 0) {
     throw new AppError(
       503,
       ERROR_CODES.AI_PROVIDER_ERROR,
       'Gemini API key is not configured on the server. Please configure GEMINI_API_KEY in Settings > Secrets.'
     );
   }
-  if (!cachedAiClient) {
-    cachedAiClient = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-  }
-  return cachedAiClient;
+  return clientForKey(activeKeyIndex);
+}
+
+/** Round-robins to the next configured key; a no-op with only one key. */
+function rotateKey() {
+  if (apiKeys.length < 2) return false;
+  activeKeyIndex = (activeKeyIndex + 1) % apiKeys.length;
+  return true;
+}
+
+/**
+ * Quota/billing exhaustion (HTTP 429, "RESOURCE_EXHAUSTED") is per-key and,
+ * unlike an overloaded-model 503, does not clear within a second or two — the
+ * same key keeps failing until its quota resets (daily, for the free tier).
+ * Retrying it with backoff just burns the retry budget for nothing, so this
+ * is treated separately from isRetryableAiError below and triggers a key
+ * switch instead of a same-key retry.
+ */
+function isQuotaExhaustedError(err) {
+  const status = err?.status ?? err?.code ?? err?.response?.status;
+  if (status === 429) return true;
+  const msg = String(err?.message ?? err ?? '').toLowerCase();
+  return /resource.?exhausted|quota/.test(msg);
 }
 
 
@@ -65,16 +111,35 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function withRetry(operation, fn) {
   let lastErr;
-  for (let attempt = 1; attempt <= RETRY_ATTEMPTS; attempt += 1) {
+  let backoffAttempt = 0;
+  const keysTried = new Set([activeKeyIndex]);
+  // Each key-switch gets its own pass through the backoff budget below, so
+  // one exhausted key can't eat the retries meant for the next key.
+  const maxLoops = RETRY_ATTEMPTS * Math.max(apiKeys.length, 1);
+
+  for (let loop = 1; loop <= maxLoops; loop += 1) {
     try {
       return await fn();
     } catch (err) {
       lastErr = err;
-      if (attempt === RETRY_ATTEMPTS || !isRetryableAiError(err)) throw err;
-      const wait = retryDelayMs(attempt);
+
+      if (isQuotaExhaustedError(err) && keysTried.size < apiKeys.length) {
+        rotateKey();
+        keysTried.add(activeKeyIndex);
+        logger.warn('Gemini key exhausted, switching to the next configured key', {
+          operation,
+          keyIndex: activeKeyIndex,
+          totalKeys: apiKeys.length,
+        });
+        continue; // new key, no reason to wait before trying it
+      }
+
+      backoffAttempt += 1;
+      if (backoffAttempt >= RETRY_ATTEMPTS || !isRetryableAiError(err)) throw err;
+      const wait = retryDelayMs(backoffAttempt);
       logger.warn('Gemini call failed, retrying', {
         operation,
-        attempt,
+        attempt: backoffAttempt,
         nextAttemptInMs: wait,
         error: err instanceof Error ? err.message : String(err),
       });
@@ -84,12 +149,12 @@ async function withRetry(operation, fn) {
   throw lastErr;
 }
 
-function generateContentWithRetry(ai, args) {
-  return withRetry('generateContent', () => ai.models.generateContent(args));
+function generateContentWithRetry(args) {
+  return withRetry('generateContent', () => getGeminiClient().models.generateContent(args));
 }
 
-function embedContentWithRetry(ai, args) {
-  return withRetry('embedContent', () => ai.models.embedContent(args));
+function embedContentWithRetry(args) {
+  return withRetry('embedContent', () => getGeminiClient().models.embedContent(args));
 }
 
 function mapThinkingLevel(level) {
@@ -140,11 +205,10 @@ export const geminiAdapter = {
    */
   async generateWithTools({ contents, tools, systemInstruction, toolConfig } = {}, options = {}) {
     const start = Date.now();
-    const ai = getGeminiClient();
     const model = options.model || env.AI_DEFAULT_TEXT_MODEL || 'gemini-4-hydrogen';
 
     try {
-      const call = generateContentWithRetry(ai, {
+      const call = generateContentWithRetry({
         model,
         contents,
         config: {
@@ -199,7 +263,6 @@ export const geminiAdapter = {
 
   async generateText(input, options = {}) {
     const start = Date.now();
-    const ai = getGeminiClient();
     const model = options.model || env.AI_DEFAULT_TEXT_MODEL || 'gemini-4-hydrogen';
 
     const parts = [];
@@ -211,7 +274,7 @@ export const geminiAdapter = {
     parts.push({ text: input });
 
     try {
-      const response = await generateContentWithRetry(ai, {
+      const response = await generateContentWithRetry({
         model,
         contents: { parts },
         config: {
@@ -244,7 +307,6 @@ export const geminiAdapter = {
 
   async generateStructuredOutput(schema, input, options = {}) {
     const start = Date.now();
-    const ai = getGeminiClient();
     const model = options.model || env.AI_DEFAULT_TEXT_MODEL || 'gemini-4-hydrogen';
 
     const parts = [];
@@ -256,7 +318,7 @@ export const geminiAdapter = {
     parts.push({ text: input });
 
     try {
-      const response = await generateContentWithRetry(ai, {
+      const response = await generateContentWithRetry({
         model,
         contents: { parts },
         config: {
@@ -292,11 +354,10 @@ export const geminiAdapter = {
 
   async createEmbedding(texts, options = {}) {
     const start = Date.now();
-    const ai = getGeminiClient();
     const model = options.model || env.AI_EMBEDDING_MODEL || 'gemini-embedding-2';
 
     try {
-      const result = await embedContentWithRetry(ai, {
+      const result = await embedContentWithRetry({
         model,
         contents: texts,
       });
@@ -315,11 +376,10 @@ export const geminiAdapter = {
 
   async transcribeAudio(audioBase64, mimeType, _options = {}) {
     const start = Date.now();
-    const ai = getGeminiClient();
     const model = env.AI_TRANSCRIBE_MODEL || env.AI_DEFAULT_TEXT_MODEL || 'gemini-4-hydrogen';
 
     try {
-      const response = await generateContentWithRetry(ai, {
+      const response = await generateContentWithRetry({
         model,
         contents: {
           parts: [
@@ -345,11 +405,10 @@ export const geminiAdapter = {
 
   async synthesizeSpeech(text, voiceName = 'Kore', options = {}) {
     const start = Date.now();
-    const ai = getGeminiClient();
     const model = 'gemini-3.8-flash-lite-tts';
 
     try {
-      const response = await generateContentWithRetry(ai, {
+      const response = await generateContentWithRetry({
         model,
         contents: [
           {
