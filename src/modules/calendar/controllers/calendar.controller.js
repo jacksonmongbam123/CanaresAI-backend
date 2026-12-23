@@ -1,6 +1,8 @@
 import { AppError, ERROR_CODES } from '../../../constants/errors.js';
 import { sendSuccess } from '../../../utils/response.js';
 import { calendarService } from '../services/calendar.service.js';
+import { env } from '../../../../config/env.js';
+import { logger } from '../../../utils/logger.js';
 
 export const calendarController = {
   async listEvents(req, res, next) {
@@ -57,17 +59,30 @@ export const calendarController = {
     }
   },
 
-  async googleCallback(req, res, next) {
+  /**
+   * Google lands the browser on THIS backend URL at the end of the
+   * web/browser-redirect OAuth flow (it's what GOOGLE_OAUTH_REDIRECT_URI
+   * points at) — not on the frontend. Answering with JSON here, as this
+   * used to, leaves the person staring at raw API output instead of back
+   * in the app, so this redirects to the frontend's events tab instead,
+   * success or failure, rather than ever rendering a response itself.
+   */
+  async googleCallback(req, res) {
+    const eventsUrl = `${env.FRONTEND_WEB_URL.replace(/\/+$/, '')}/events`;
     try {
       const code = typeof req.query.code === 'string' ? req.query.code : '';
       const state = typeof req.query.state === 'string' ? req.query.state : '';
       if (!code || !state) {
         throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Missing OAuth code or state parameter');
       }
-      const connection = await calendarService.handleGoogleCallback(code, state);
-      sendSuccess(res, { connected: true, connection });
+      await calendarService.handleGoogleCallback(code, state);
+      res.redirect(302, `${eventsUrl}?calendar=connected`);
     } catch (err) {
-      next(err);
+      const message = err instanceof AppError ? err.message : 'Could not connect Google Calendar.';
+      logger.warn('Google Calendar OAuth callback failed', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      res.redirect(302, `${eventsUrl}?calendar=error&message=${encodeURIComponent(message)}`);
     }
   },
 

@@ -110,6 +110,10 @@ const envSchema = z.object({
   GOOGLE_OAUTH_CLIENT_ID: optionalString,
   GOOGLE_OAUTH_CLIENT_SECRET: optionalString,
   GOOGLE_OAUTH_REDIRECT_URI: optionalString,
+  // Where the web build of the frontend is hosted — the browser-redirect
+  // Calendar OAuth callback below lands here (not the backend) once it's
+  // done, since the person is looking at this app, not this API.
+  FRONTEND_WEB_URL: z.string().trim().default('https://canares-ai-assistant.onrender.com'),
   // "Sign in with Google" on the app's own login/register screens (separate
   // feature from the Calendar OAuth client above). These are the allowed
   // `aud` values for the ID tokens the frontend's implicit/id_token flow
