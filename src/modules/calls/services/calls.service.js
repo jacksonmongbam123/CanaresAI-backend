@@ -11,6 +11,8 @@ import { WebhookEventRepository } from '../../admin/admin.repository.js';
 import { CallSettingsRepository } from '../../call-assistant/callAssistant.repository.js';
 import { callAssistantService } from '../../call-assistant/services/callAssistant.service.js';
 import { remindersService } from '../../reminders/services/reminders.service.js';
+import { appointmentConversationService } from '../../appointments/services/appointmentConversation.service.js';
+import { appointmentsService } from '../../appointments/services/appointments.service.js';
 import { callConversationService } from './callConversation.service.js';
 import { decryptSensitiveText } from '../../../utils/crypto.js';
 import {
@@ -399,6 +401,14 @@ export const callsService = {
         };
       }
 
+      // A booking call opens by saying why it is calling — see modules/appointments.
+      if (outboundCall.purpose === 'appointment_booking') {
+        return {
+          deduplicated: false,
+          twiml: await appointmentConversationService.buildOpeningTwiml(outboundCall, params.url),
+        };
+      }
+
       const settings = await CallSettingsRepository.findOne({ userId: outboundCall.userId });
       const greeting = settings?.greetingMessage || 'Hello, this is an automated call.';
       return {
@@ -522,6 +532,17 @@ export const callsService = {
       };
     }
 
+    if (call?.purpose === 'appointment_booking') {
+      return {
+        twiml: await appointmentConversationService.handleTurn({
+          call,
+          url: params.url,
+          payload: params.payload,
+          requestId: params.requestId,
+        }),
+      };
+    }
+
     const twiml = await callConversationService.handleTurn({
       url: params.url,
       payload: params.payload,
@@ -566,6 +587,13 @@ export const callsService = {
         }
       );
       emitToUser(call.userId, SOCKET_EVENTS.CALL_STATUS, updated);
+      if (call.purpose === 'appointment_booking' && (mappedStatus === 'completed' || mappedStatus === 'failed')) {
+        // Reports the booking's own outcome ("Dr. Mehta's clinic did not
+        // answer") in place of the generic missed-call wording below, which
+        // describes someone calling the user, not the user's assistant
+        // calling out.
+        await appointmentsService.handleCallStatus(call, rawStatus);
+      }
       if (mappedStatus === 'completed') {
         // Same jobId the conversation uses, so a call that already summarised
         // itself at hangup does not get summarised a second time here.
@@ -575,7 +603,7 @@ export const callsService = {
           { callId: String(call._id), userId: call.userId, analysisVersion: 1 },
           { jobId: `call-analysis-${String(call._id)}-v1` }
         );
-      } else if (mappedStatus === 'failed') {
+      } else if (mappedStatus === 'failed' && call.purpose !== 'appointment_booking') {
         // Nothing downstream of this status previously told the user
         // anything — a caller going unanswered or Twilio reporting a real
         // failure happened silently. 'busy'/'no-answer'/'canceled' means the

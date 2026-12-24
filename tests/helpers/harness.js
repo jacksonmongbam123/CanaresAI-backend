@@ -36,6 +36,12 @@ function sampleFromSchema(schema, name, prompt) {
       return /BADDATE/.test(prompt) ? 'next tuesday-ish' : tomorrow.toISOString().slice(0, 10);
     case 'ambiguityNote':
       return '';
+    // Appointment-booking calls (modules/appointments): the clinic's side of the
+    // dialogue steers the outcome with a sentinel, the same way BADDATE does above.
+    case 'outcome':
+      return /BOOKIT/.test(prompt) ? 'booked' : /NOSLOT/.test(prompt) ? 'declined' : 'continuing';
+    case 'confirmedAtUtc':
+      return /BOOKIT/.test(prompt) ? tomorrow.toISOString() : '';
     // Task 5 (multi-agent coordination): a specialist's inner loop closes with a
     // structured { result, proposedTool, proposedArgs } call (delegate.tools.js). The
     // orchestrator's own planner also samples a `specialist` enum field the same

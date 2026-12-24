@@ -1,3 +1,4 @@
+import { registerAppointmentsTools } from './appointments.tools.js';
 import { registerCalendarTools } from './calendar.tools.js';
 import { registerDocumentsTools } from './documents.tools.js';
 import { registerNotesTools } from './notes.tools.js';
@@ -24,9 +25,10 @@ let registered = false;
  * still deliberately never registered here (report section 9.5) —
  * payments/plan changes are never exposed to the model.
  *
- * calls.place_call, sms.send and WhatsApp sending (whatsapp.tools.js) *are*
- * registered — outbound calling was previously withheld here for cost and
- * hardening reasons, and SMS sending simply hadn't been built — but only
+ * calls.place_call, appointments.request, sms.send and WhatsApp sending
+ * (whatsapp.tools.js) *are* registered — outbound calling was previously
+ * withheld here for cost and hardening reasons, and SMS sending simply
+ * hadn't been built — but only
  * behind risk: 'sensitive', which policy.js makes an unconditional approval
  * gate: the user must tap Approve before Twilio is ever asked to dial or
  * text, no matter what the model says or what autonomy setting is in
@@ -42,6 +44,7 @@ export function registerAllTools() {
   registerNotifyTools();
   registerOcrTools();
   registerCallsTools();
+  registerAppointmentsTools();
   registerContactsTools();
   registerSmsTools();
   registerWhatsappTools();

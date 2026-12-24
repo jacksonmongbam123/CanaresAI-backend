@@ -13,6 +13,7 @@ import { apiRateLimiter } from './middleware/rateLimit.js';
 import { sanitizeInputs } from './middleware/validate.js';
 import adminRoutes from './modules/admin/admin.routes.js';
 import agentRoutes from './modules/agent/agent.routes.js';
+import appointmentsRoutes from './modules/appointments/appointments.routes.js';
 import authRoutes from './modules/auth/auth.routes.js';
 import callAssistantRoutes from './modules/call-assistant/callAssistant.routes.js';
 import callsRoutes from './modules/calls/calls.routes.js';
@@ -116,6 +117,7 @@ export function createBackendApp() {
   app.use('/api/v1/calls', callsRoutes);
   app.use('/api/v1/call-settings', callAssistantRoutes);
   app.use('/api/v1/webhooks/telephony', telephonyWebhookRoutes);
+  app.use('/api/v1/appointments', appointmentsRoutes);
   app.use('/api/v1/webhooks/sms', smsWebhookRoutes);
   app.use('/api/v1/sms', smsRoutes);
   app.use('/api/v1/verify', verifyRoutes);

@@ -24,7 +24,14 @@ const callSchema = new Schema(
     // 'reminder_escalation' is a system-placed call reading back a missed reminder
     // (see reminder-escalation.worker.js) — the incoming/gather webhooks branch on
     // this to skip the general conversation flow and run a short, fixed script instead.
-    purpose: { type: String, enum: ['assistant', 'reminder_escalation'], default: 'assistant' },
+    // 'appointment_booking' is a call the agent placed to a clinic/business to book a
+    // slot (see modules/appointments) — the same webhooks hand it to
+    // appointmentConversation.service.js, which has a goal of its own.
+    purpose: {
+      type: String,
+      enum: ['assistant', 'reminder_escalation', 'appointment_booking'],
+      default: 'assistant',
+    },
     metadata: { type: Schema.Types.Mixed, default: {} },
   },
   { timestamps: true }
