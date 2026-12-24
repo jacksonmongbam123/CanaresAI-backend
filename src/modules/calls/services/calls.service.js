@@ -84,6 +84,17 @@ async function findSettingsByForwardedFrom(forwardedFrom) {
   return null;
 }
 
+/**
+ * Carriers often drop ForwardedFrom, above all on international forwarding. On the
+ * shared assistant number, if just one account has "cover my own number" on, the
+ * call can only be theirs.
+ */
+async function findSoleCoveredSettings(calledNumber) {
+  if (!env.TWILIO_PHONE_NUMBER || calledNumber !== env.TWILIO_PHONE_NUMBER) return null;
+  const covered = await CallSettingsRepository.findMany({ personalCallBackupEnabled: true }, { limit: 2 });
+  return covered.length === 1 ? covered[0] : null;
+}
+
 /** What someone hears when the assistant rings them back about a call the user did not take. */
 function callbackGreeting(ownerName, kind) {
   const name = String(ownerName || '').trim();
@@ -563,7 +574,9 @@ export const callsService = {
     const forwardedFrom = String(params.payload.ForwardedFrom || '').trim() || null;
     const matchedSettings =
       (await CallSettingsRepository.findOne({ assignedPhoneNumber: calledNumber })) ||
-      (forwardedFrom ? await findSettingsByForwardedFrom(forwardedFrom) : null);
+      (forwardedFrom
+        ? await findSettingsByForwardedFrom(forwardedFrom)
+        : await findSoleCoveredSettings(calledNumber));
 
     if (!matchedSettings) {
       return {
