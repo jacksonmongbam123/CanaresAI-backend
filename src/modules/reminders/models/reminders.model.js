@@ -29,6 +29,24 @@ const reminderSchema = new Schema(
     completedAt: { type: Date, default: null },
     // Id of the Google Calendar event mirroring this reminder, when one exists
     googleEventId: { type: String, default: null },
+    // 'self' (default): the existing behaviour — push/in-app notification (and
+    // optional call-escalation) to the user who created the reminder.
+    // 'whatsapp': "remind <person> to ..." — at the scheduled time this instead
+    // sends a WhatsApp message to recipientPhoneNumber, so the reminder reaches
+    // someone other than the user (see reminder.worker.js). Call-escalation is
+    // meaningless for this channel (there is no "did the user read it" to escalate
+    // on) and is forced off in remindersService.create/update.
+    deliveryChannel: { type: String, enum: ['self', 'whatsapp'], default: 'self' },
+    // Display name only (e.g. "Jackson") — resolved from the user's saved
+    // contacts by the agent's contacts.list tool before calling reminders.create.
+    // Not used to look anything up; purely for showing "Reminder to Jackson" in
+    // the UI and in the owner's own confirmation/failure notifications.
+    recipientName: { type: String, default: null, trim: true },
+    // Digits-only phone number (with country code) the WhatsApp message is sent
+    // to when deliveryChannel is 'whatsapp'. Required in that case — enforced in
+    // remindersService.create, not here, so the in-memory store (no schema
+    // validation) behaves the same as Mongo.
+    recipientPhoneNumber: { type: String, default: null, trim: true },
     // Call-escalation: if the in-app/push notification for this reminder is still
     // unread after escalationDelaySeconds, the user gets an automated phone call
     // reading the reminder back to them. Off by default — existing reminders are

@@ -29,14 +29,24 @@ export function registerRemindersTools() {
     name: 'reminders.create',
     specialist: 'reminders',
     description:
-      'Create a reminder for the user at a specific UTC time. Optionally recurring — pass ' +
+      'Create a reminder at a specific UTC time. Optionally recurring — pass ' +
       'recurrenceRule for a reminder that repeats; omit it (or pass "none") for a one-off. Pass ' +
       'category "emi" for a loan/EMI/credit-card instalment, "insurance" for an insurance premium, ' +
       'or "utility" for an electricity/water/gas/broadband/phone/DTH bill, so it shows up grouped ' +
       'with the user\'s other bill reminders; omit it (or pass "general") for anything else. Set ' +
       'callEscalationEnabled true when the user wants to be called if they miss it (e.g. "remind me ... ' +
       'and call me if I don\'t see it") — escalationDelaySeconds controls how long it waits for the ' +
-      'reminder notification to be read before placing that call (default 60s).',
+      'reminder notification to be read before placing that call (default 60s).\n\n' +
+      'By default a reminder notifies the USER THEMSELVES. For "remind <someone else> to ..." (e.g. ' +
+      '"remind Jackson to call me at 5am", "tell my wife to pick up the kids at 4") — where the person ' +
+      'is meant to receive the reminder, not the user — set deliveryChannel to "whatsapp" and give ' +
+      'recipientPhoneNumber: at the scheduled time this sends that person a WhatsApp message with the ' +
+      'reminder text instead of notifying the user. ALWAYS call contacts.list first to resolve the ' +
+      'named person to a phoneNumber (pass recipientName too, for display) — never guess a number. If ' +
+      'no contact matches, or several match equally well, ask the user to confirm or give the number ' +
+      'rather than guessing. callEscalationEnabled is ignored for this channel (there is nothing of the ' +
+      'user\'s own to escalate on). This fires automatically at the scheduled time with no further ' +
+      'approval step, so make sure the user actually wants that message sent before creating it.',
     risk: 'write',
     idempotent: false,
     args: z.object({
@@ -47,6 +57,21 @@ export function registerRemindersTools() {
       category: z.enum(['general', 'emi', 'insurance', 'utility']).optional(),
       callEscalationEnabled: z.boolean().optional(),
       escalationDelaySeconds: z.number().int().min(10).max(3600).optional(),
+      deliveryChannel: z
+        .enum(['self', 'whatsapp'])
+        .optional()
+        .describe('"whatsapp" sends this reminder to someone else over WhatsApp instead of notifying the user. Omit for a normal reminder.'),
+      recipientName: z
+        .string()
+        .max(120)
+        .optional()
+        .describe('Display name of the person being reminded, e.g. "Jackson" — from contacts.list. Only used with deliveryChannel "whatsapp".'),
+      recipientPhoneNumber: z
+        .string()
+        .min(6)
+        .max(20)
+        .optional()
+        .describe('Recipient\'s phone number, digits only with country code (e.g. 919448066046) — from contacts.list. Required when deliveryChannel is "whatsapp".'),
     }),
     async handler(ctx, args) {
       const reminder = await remindersService.create(ctx.userId, args);
@@ -56,6 +81,8 @@ export function registerRemindersTools() {
         scheduledAtUtc: reminder.scheduledAtUtc,
         recurrenceRule: reminder.recurrenceRule,
         category: reminder.category,
+        deliveryChannel: reminder.deliveryChannel,
+        recipientName: reminder.recipientName,
       };
     },
     async verify(ctx, args, result) {
@@ -64,10 +91,16 @@ export function registerRemindersTools() {
       if (args.recurrenceRule && found.reminder.recurrenceRule !== args.recurrenceRule) {
         return { ok: false, note: 'Recurrence rule does not reflect what was requested.' };
       }
+      if (args.deliveryChannel === 'whatsapp' && found.reminder.deliveryChannel !== 'whatsapp') {
+        return { ok: false, note: 'Delivery channel does not reflect what was requested.' };
+      }
       return { ok: true };
     },
     summarize(result) {
       const repeat = result.recurrenceRule && result.recurrenceRule !== 'none' ? ` (repeats ${result.recurrenceRule})` : '';
+      if (result.deliveryChannel === 'whatsapp') {
+        return `Created reminder "${result.title}" for ${result.scheduledAtUtc}${repeat} — will WhatsApp ${result.recipientName || 'the recipient'} at that time.`;
+      }
       return `Created reminder "${result.title}" for ${result.scheduledAtUtc}${repeat}.`;
     },
   });
@@ -77,7 +110,10 @@ export function registerRemindersTools() {
     specialist: 'reminders',
     description:
       'Update one of the user\'s reminders by id — title, scheduled time, timezone, recurrence, ' +
-      'category (general/emi/insurance/utility), or status. Only the fields provided are changed.',
+      'category (general/emi/insurance/utility), status, or who it\'s delivered to. Only the fields ' +
+      'provided are changed. To switch a reminder to WhatsApp a contact instead of notifying the user, ' +
+      'set deliveryChannel "whatsapp" with recipientPhoneNumber (resolved via contacts.list, as in ' +
+      'reminders.create); switching back to "self" clears any stored recipient.',
     risk: 'write',
     idempotent: false,
     args: z.object({
@@ -90,6 +126,9 @@ export function registerRemindersTools() {
       status: z.enum(['scheduled', 'completed', 'cancelled']).optional(),
       callEscalationEnabled: z.boolean().optional(),
       escalationDelaySeconds: z.number().int().min(10).max(3600).optional(),
+      deliveryChannel: z.enum(['self', 'whatsapp']).optional(),
+      recipientName: z.string().max(120).optional(),
+      recipientPhoneNumber: z.string().min(6).max(20).optional(),
     }),
     async handler(ctx, args) {
       const { reminderId, ...updates } = args;

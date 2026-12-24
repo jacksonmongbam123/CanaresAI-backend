@@ -1,9 +1,11 @@
+import { env } from '../../config/env.js';
 import { QUEUES, SOCKET_EVENTS } from '../constants/events.js';
 import { ReminderOccurrenceRepository, ReminderRepository } from '../modules/reminders/reminders.repository.js';
 import {
   computeNextFutureOccurrence,
   occurrenceKeyFor,
 } from '../modules/reminders/services/reminders.service.js';
+import { whatsappService } from '../modules/whatsapp/services/whatsapp.service.js';
 import { enqueueJob } from '../queues/producers/job.producer.js';
 import { notificationService } from '../services/email/notification.service.js';
 import { emitToUser } from '../sockets/events.js';
@@ -16,6 +18,39 @@ function formatDueTime(scheduledAt, timezone) {
     return `${date.toLocaleString('en-US', { timeZone: timezone || 'UTC' })} (${timezone || 'UTC'})`;
   } catch {
     return `${date.toLocaleString('en-US', { timeZone: 'UTC' })} (UTC)`;
+  }
+}
+
+/**
+ * Delivers a 'whatsapp'-channel reminder to its recipient instead of notifying
+ * the user who created it. Mirrors whatsapp-bridge.service.js's own 24-hour-
+ * window handling: inside the window, free-form text; outside it, an approved
+ * template if one is configured; otherwise this fails loudly (not silently) so
+ * the caller can tell the owner it wasn't delivered — unlike the agent bridge,
+ * which can afford to skip quietly because its message is a convenience
+ * duplicate of something already visible in-app, this message has no other
+ * form the recipient will ever see.
+ */
+async function sendWhatsappReminder(userId, reminder) {
+  const body = `Reminder: ${reminder.title}`;
+  try {
+    await whatsappService.sendMessage(userId, { to: reminder.recipientPhoneNumber, body });
+    return { delivered: true };
+  } catch (err) {
+    const templateName = env.WHATSAPP_REMINDER_TEMPLATE_NAME || env.WHATSAPP_AGENT_TEMPLATE_NAME;
+    if (!templateName) {
+      return { delivered: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    try {
+      await whatsappService.sendMessage(userId, {
+        to: reminder.recipientPhoneNumber,
+        templateName,
+        languageCode: env.WHATSAPP_REMINDER_TEMPLATE_LANG || env.WHATSAPP_AGENT_TEMPLATE_LANG,
+      });
+      return { delivered: true };
+    } catch (templateErr) {
+      return { delivered: false, error: templateErr instanceof Error ? templateErr.message : String(templateErr) };
+    }
   }
 }
 
@@ -48,14 +83,38 @@ export async function processReminderJob(data) {
     );
   }
 
-  await notificationService.dispatch({
-    userId,
-    type: 'reminder',
-    title: `Reminder: ${reminder.title}`,
-    body: `Scheduled for ${formatDueTime(reminder.scheduledAtUtc, reminder.timezone)}`,
-    idempotencyKey: `rem-occ:${occurrenceKey}`,
-    metadata: { reminderId, occurrenceKey },
-  });
+  if (reminder.deliveryChannel === 'whatsapp' && reminder.recipientPhoneNumber) {
+    // A reminder aimed at someone else: the recipient gets the WhatsApp message,
+    // and the user who set it up gets a short confirmation or failure notice
+    // (their own in-app notification, not WhatsApp) instead of the reminder text
+    // itself — they already know what they asked to have sent.
+    const result = await sendWhatsappReminder(userId, reminder);
+    const who = reminder.recipientName || 'the recipient';
+    await notificationService.dispatch({
+      userId,
+      type: 'reminder',
+      title: result.delivered ? `Reminder sent to ${who}` : `Couldn't deliver reminder to ${who}`,
+      body: result.delivered
+        ? `"${reminder.title}" was sent over WhatsApp.`
+        : `"${reminder.title}" could not be sent over WhatsApp${result.error ? `: ${result.error}` : '.'} You may want to follow up yourself.`,
+      idempotencyKey: `rem-occ:${occurrenceKey}`,
+      metadata: { reminderId, occurrenceKey, deliveryChannel: 'whatsapp', delivered: result.delivered },
+    });
+    logger.info('Reminder worker dispatched WhatsApp reminder to contact', {
+      reminderId,
+      occurrenceKey,
+      delivered: result.delivered,
+    });
+  } else {
+    await notificationService.dispatch({
+      userId,
+      type: 'reminder',
+      title: `Reminder: ${reminder.title}`,
+      body: `Scheduled for ${formatDueTime(reminder.scheduledAtUtc, reminder.timezone)}`,
+      idempotencyKey: `rem-occ:${occurrenceKey}`,
+      metadata: { reminderId, occurrenceKey },
+    });
+  }
 
   emitToUser(userId, SOCKET_EVENTS.REMINDER_TRIGGERED, {
     reminderId,

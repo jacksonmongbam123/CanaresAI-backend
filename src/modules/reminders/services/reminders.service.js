@@ -311,6 +311,16 @@ export const remindersService = {
       throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Invalid scheduledAtUtc date');
     }
 
+    const deliveryChannel = input.deliveryChannel === 'whatsapp' ? 'whatsapp' : 'self';
+    const recipientPhoneNumber = deliveryChannel === 'whatsapp' ? String(input.recipientPhoneNumber || '').trim() : null;
+    if (deliveryChannel === 'whatsapp' && !recipientPhoneNumber) {
+      throw new AppError(
+        400,
+        ERROR_CODES.VALIDATION_ERROR,
+        'recipientPhoneNumber is required when deliveryChannel is "whatsapp"'
+      );
+    }
+
     const reminder = await ReminderRepository.create({
       userId,
       title: input.title.trim(),
@@ -327,7 +337,14 @@ export const remindersService = {
       category: REMINDER_CATEGORIES.includes(input.category) ? input.category : 'general',
       status: 'scheduled',
       completedAt: null,
-      callEscalationEnabled: Boolean(input.callEscalationEnabled),
+      deliveryChannel,
+      recipientName: deliveryChannel === 'whatsapp' ? String(input.recipientName || '').trim() || null : null,
+      recipientPhoneNumber,
+      // Call-escalation rings the user who created the reminder if *they* miss
+      // the notification for it — meaningless when the reminder's point is to
+      // message someone else instead, so it's forced off for that channel
+      // regardless of what was passed in.
+      callEscalationEnabled: deliveryChannel === 'whatsapp' ? false : Boolean(input.callEscalationEnabled),
       escalationDelaySeconds: input.escalationDelaySeconds || 60,
       escalationStatus: 'none',
     });
@@ -368,6 +385,29 @@ export const remindersService = {
       const nextDue = new Date(String(updates.scheduledAtUtc)).toISOString();
       nextUpdates.scheduledAtUtc = nextDue;
       nextUpdates.nextRunAt = nextDue;
+    }
+
+    const effectiveChannel = updates.deliveryChannel ?? existing.deliveryChannel ?? 'self';
+    if (updates.deliveryChannel) {
+      nextUpdates.deliveryChannel = effectiveChannel === 'whatsapp' ? 'whatsapp' : 'self';
+    }
+    if (effectiveChannel === 'whatsapp') {
+      const effectivePhone = updates.recipientPhoneNumber ?? existing.recipientPhoneNumber;
+      if (!String(effectivePhone || '').trim()) {
+        throw new AppError(
+          400,
+          ERROR_CODES.VALIDATION_ERROR,
+          'recipientPhoneNumber is required when deliveryChannel is "whatsapp"'
+        );
+      }
+      // Same reasoning as in create(): a reminder aimed at someone else has no
+      // "did the user read it" to escalate on.
+      nextUpdates.callEscalationEnabled = false;
+    } else if (updates.deliveryChannel) {
+      // Switched back to 'self' — clear the now-irrelevant recipient fields
+      // rather than leaving a stale name/number lying around.
+      nextUpdates.recipientName = null;
+      nextUpdates.recipientPhoneNumber = null;
     }
 
     const updated = await ReminderRepository.updateOne({ _id: reminderId, userId }, nextUpdates);

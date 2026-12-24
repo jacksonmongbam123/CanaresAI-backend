@@ -81,6 +81,14 @@ const envSchema = z.object({
   // whatsapp-bridge.service.js) — the run itself is still visible in-app.
   WHATSAPP_AGENT_TEMPLATE_NAME: optionalString,
   WHATSAPP_AGENT_TEMPLATE_LANG: z.string().trim().default('en_US'),
+  // Same idea, for a reminder with deliveryChannel 'whatsapp' ("remind Jackson to
+  // call me at 5am") firing outside the 24-hour window with the recipient's
+  // number — an approved template for reminder-style notifications. Falls back to
+  // WHATSAPP_AGENT_TEMPLATE_NAME in reminder.worker.js if left unset, since both
+  // are "plain task/reminder notification" templates; set this separately only if
+  // the approved wording needs to differ for a third-party recipient.
+  WHATSAPP_REMINDER_TEMPLATE_NAME: optionalString,
+  WHATSAPP_REMINDER_TEMPLATE_LANG: optionalString,
   // Meta Embedded Signup — lets a customer business connect their own WABA
   // through our app instead of us hand-configuring one number per customer
   // (see whatsapp-embedded-signup.service.js). APP_ID is public (shipped to
