@@ -40,6 +40,22 @@ export function normalizePhoneNumber(raw, defaultCountryCode = DEFAULT_COUNTRY_C
 }
 
 /**
+ * For a number about to be dialled: normalises it, and repairs "+7204074692",
+ * an Indian mobile typed with a plus but no 91. Ten digits in all is too short
+ * for +7 (Russia) or the +8/+9 numbers it would otherwise be read as; +960
+ * (Maldives) really is that long, so it is left alone. Falls back to the text
+ * as given when it cannot be normalised, so Twilio reports the problem.
+ */
+export function toDialablePhoneNumber(raw) {
+  const text = String(raw ?? '').trim();
+  const digits = text.replace(/[^0-9]/g, '');
+  if (text.startsWith('+') && digits.length === 10 && /^[789]/.test(digits) && !digits.startsWith('960')) {
+    return `+${DEFAULT_COUNTRY_CODE}${digits}`;
+  }
+  return normalizePhoneNumber(text) ?? text;
+}
+
+/**
  * The country calling code of an E.164 number, as digits ("91" for
  * "+919448066046"). Assumes a ten-digit national number, which holds for
  * India (mobiles and landlines alike) and for +1; null when it cannot tell.

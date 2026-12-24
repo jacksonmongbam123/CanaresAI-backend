@@ -75,14 +75,15 @@ export const telephonyAdapter = {
    * it the call would simply go silent and hang up. The redirect re-enters our own
    * handler with noinput incremented, which is how re-prompting works.
    */
-  buildGatherTwiml({ prompt, actionUrl, noInputUrl, language = LANGUAGE, voice = VOICE, timeoutSeconds = 5 }) {
+  buildGatherTwiml({ preamble, prompt, actionUrl, noInputUrl, language = LANGUAGE, voice = VOICE, timeoutSeconds = 5 }) {
     const say = prompt ? sayTag(prompt, { voice, language }) : '';
     const gather = [
       `<Gather input="speech" action="${escapeXml(actionUrl)}" method="POST"`,
       ` speechTimeout="auto" speechModel="phone_call" timeout="${Number(timeoutSeconds)}"`,
       ` language="${escapeXml(language)}">`,
     ].join('');
-    const lines = [gather];
+    // A preamble sits outside <Gather>, so the callee's "hello?" cannot cut it off.
+    const lines = preamble ? [sayTag(preamble, { voice, language }), gather] : [gather];
     if (say) lines.push(`  ${say}`);
     lines.push('</Gather>');
     if (noInputUrl) {

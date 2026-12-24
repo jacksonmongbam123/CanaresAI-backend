@@ -15,7 +15,7 @@ import { appointmentConversationService } from '../../appointments/services/appo
 import { appointmentsService } from '../../appointments/services/appointments.service.js';
 import { callConversationService } from './callConversation.service.js';
 import { decryptSensitiveText } from '../../../utils/crypto.js';
-import { phoneLookupCandidates } from '../../../utils/phone.js';
+import { phoneLookupCandidates, toDialablePhoneNumber } from '../../../utils/phone.js';
 import { UserRepository } from '../../auth/auth.repository.js';
 import {
   CallContactRepository,
@@ -93,6 +93,16 @@ function callbackGreeting(ownerName, kind) {
   return `Hello, this is ${whose} AI assistant, returning your call. ${who} ${why} just now. How can I help, or would you like to leave a message?`;
 }
 
+/** Opening of a call the user asked the assistant to make with something to say. */
+function messageOpening(ownerName, message) {
+  const name = String(ownerName || '').trim();
+  const whose = name ? `${name}'s` : 'an';
+  const from = name ? ` from ${name}` : '';
+  return `Hello, this is ${whose} AI assistant, with a message${from}. ${message}`;
+}
+
+const REPLY_PROMPT = 'Would you like to send a reply?';
+
 function webhookUrl(requestUrl, name) {
   return new URL(`/api/v1/webhooks/telephony/${name}`, requestUrl).toString();
 }
@@ -169,7 +179,7 @@ export const callsService = {
    * routes to the opening greeting instead of inbound contact-routing rules
    * (see handleIncomingWebhook).
    */
-  async placeOutboundCall(userId, { contactId, phoneNumber }) {
+  async placeOutboundCall(userId, { contactId, phoneNumber, message }) {
     if (!twilioRestAdapter.isConfigured()) {
       throw new AppError(
         503,
@@ -187,6 +197,8 @@ export const callsService = {
     if (!to) {
       throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'contactId or phoneNumber is required');
     }
+
+    to = toDialablePhoneNumber(to);
 
     const settings = await CallSettingsRepository.findOne({ userId });
     const from = settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER;
@@ -220,6 +232,7 @@ export const callsService = {
       callerIntent: null,
       startedAt: new Date().toISOString(),
       endedAt: null,
+      metadata: message?.trim() ? { message: message.trim() } : {},
     });
 
     emitToUser(userId, SOCKET_EVENTS.CALL_INCOMING, call);
@@ -513,6 +526,25 @@ export const callsService = {
             settings?.voiceEngine === 'relay'
               ? callConversationService.buildOpeningRelayTwiml(opening)
               : callConversationService.buildOpeningTwiml(opening, params.url),
+        };
+      }
+
+      // The user asked for something to be said: say that, not the inbound greeting.
+      const message = outboundCall.metadata?.message;
+      if (message) {
+        const owner = await UserRepository.findById(String(outboundCall.userId));
+        const opening = messageOpening(owner?.name, message);
+        return {
+          deduplicated: false,
+          twiml:
+            settings?.voiceEngine === 'relay'
+              ? callConversationService.buildOpeningRelayTwiml({ greetingMessage: `${opening} ${REPLY_PROMPT}` })
+              : telephonyAdapter.buildGatherTwiml({
+                  preamble: opening,
+                  prompt: REPLY_PROMPT,
+                  actionUrl: callConversationService.gatherUrl(params.url, 0),
+                  noInputUrl: callConversationService.gatherUrl(params.url, 1),
+                }),
         };
       }
 

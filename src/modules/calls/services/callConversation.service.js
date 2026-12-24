@@ -273,7 +273,9 @@ export const callConversationService = {
       `Knowledge base:\n${knowledge}`,
       isCallback
         ? `Context: you placed this call to ${call.receiverNumber} to return a call from them that went unanswered a few minutes ago. Treat them as the caller: find out why they rang and take a message.`
-        : `Caller's number as dialled: ${call.callerNumber}`,
+        : call.direction === 'outbound' && call.metadata?.message
+          ? `Context: you placed this call to ${call.receiverNumber} to pass on this message from the user you work for, and have already said it: "${call.metadata.message}". Repeat it if asked, take any reply, and end the call once they acknowledge it.`
+          : `Caller's number as dialled: ${call.callerNumber}`,
       `Conversation so far:\n${flatten(transcript.turns ?? [])}`,
       'Give the next thing to say.',
     ].join('\n\n');

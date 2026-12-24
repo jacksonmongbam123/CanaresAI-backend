@@ -17,19 +17,21 @@ export function registerCallsTools() {
     name: 'calls.place_call',
     specialist: 'communication',
     description:
-      "Place ONE real outbound call, via Twilio, to ONE phone number or saved contact. The callee hears the same AI call assistant an inbound caller would. If the user names a person rather than giving a phone number (e.g. \"call Bikram\"), call contacts.list FIRST to resolve the name to a contactId or phoneNumber — do not ask the user for a number before checking contacts.list. Always pauses for the user's explicit approval before dialling, no matter what. Never call this in a loop to call a whole contact list or 'everyone' in one go — if asked to call several people, place one call at a time so the user can approve (or decline) each one individually.",
+      "Place ONE real outbound call, via Twilio, to ONE phone number or saved contact. If the user wants something said or passed on (\"tell them to call me back at 7pm\"), you MUST put it in `message`; without it the callee only hears the standard greeting. If the user names a person rather than giving a phone number (e.g. \"call Bikram\"), call contacts.list FIRST to resolve the name to a contactId or phoneNumber — do not ask the user for a number before checking contacts.list. Always pauses for the user's explicit approval before dialling, no matter what. Never call this in a loop to call a whole contact list or 'everyone' in one go — if asked to call several people, place one call at a time so the user can approve (or decline) each one individually.",
     risk: 'sensitive',
     idempotent: false,
     args: z
       .object({
         contactId: z.string().min(1).optional().describe('Id of a saved call contact to dial, from contacts.list, calls.list, or the contacts the user has configured.'),
         phoneNumber: z.string().min(5).max(32).optional().describe('Phone number to dial, with country code (e.g. +919876543210), if not calling a saved contact.'),
+        message: z.string().trim().max(500).optional().describe('What to tell the callee, written as the sentence to speak to them, e.g. "Please call me back at 7 pm today."'),
       })
       .refine((d) => Boolean(d.contactId || d.phoneNumber), { message: 'contactId or phoneNumber is required' }),
     async handler(ctx, args) {
       const call = await callsService.placeOutboundCall(ctx.userId, {
         contactId: args.contactId,
         phoneNumber: args.phoneNumber,
+        message: args.message,
       });
       return {
         callId: String(call._id),
