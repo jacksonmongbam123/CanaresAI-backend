@@ -38,32 +38,25 @@ function formatDueTime(scheduledAt, timezone) {
  * form the recipient will ever see.
  */
 async function sendWhatsappReminder(userId, reminder) {
-  const body = `Reminder: ${reminder.title}`;
-  try {
-    await whatsappService.sendMessage(userId, {
+  const send = (extra) =>
+    whatsappService.sendMessage(userId, {
       to: reminder.recipientPhoneNumber,
-      body,
       provider: REMINDER_WHATSAPP_PROVIDER,
+      forceProvider: true,
+      ...extra,
     });
+  // A template is delivered inside and outside the 24-hour window, so use it whenever
+  // there is one. Template variables may not contain line breaks.
+  const templateName = env.TWILIO_WHATSAPP_REMINDER_CONTENT_SID;
+  try {
+    await send(
+      templateName
+        ? { templateName, components: { 1: reminder.title.replace(/\s+/g, ' ') } }
+        : { body: `Reminder: ${reminder.title}` }
+    );
     return { delivered: true };
   } catch (err) {
-    // Twilio addresses templates by ContentSid, not Meta's name+language pair
-    // (languageCode is accepted by sendMessage/the adapter for call-site
-    // parity but ignored on this provider — see twilio-whatsapp.adapter.js).
-    const templateName = env.TWILIO_WHATSAPP_REMINDER_CONTENT_SID;
-    if (!templateName) {
-      return { delivered: false, error: err instanceof Error ? err.message : String(err) };
-    }
-    try {
-      await whatsappService.sendMessage(userId, {
-        to: reminder.recipientPhoneNumber,
-        templateName,
-        provider: REMINDER_WHATSAPP_PROVIDER,
-      });
-      return { delivered: true };
-    } catch (templateErr) {
-      return { delivered: false, error: templateErr instanceof Error ? templateErr.message : String(templateErr) };
-    }
+    return { delivered: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
 

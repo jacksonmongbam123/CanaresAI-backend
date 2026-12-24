@@ -26,9 +26,10 @@ export function registerAppointmentsTools() {
       'Book an appointment or reservation by placing ONE outbound phone call to a clinic or business on the user\'s behalf (e.g. "book me a dentist checkup", "fix an appointment with the vet", "reserve a table for four on Friday"). ' +
       'Do NOT call this as soon as the user mentions an appointment. First ask, in plain conversation, what it is for and when they want it, unless they already said both. ' +
       'Then settle WHO to call: if the user named a place, use its details; if they gave a name but no phone number, or asked you to find somewhere, call web.search to get the real name, address and phone number, tell the user which place you found, and only then call this. Never guess or invent a phone number, and ask the user for the number if a search does not turn one up. ' +
-      "Always pauses for the user's explicit approval before dialling, so do not ask for a second confirmation in words. " +
+      "It dials as soon as you call it, so once you have the details do not ask for another confirmation. " +
       'The call runs on its own and the result is not available in this turn: after calling this, tell the user the call has been placed and that they will get a notification with the outcome.',
     risk: 'sensitive',
+    direct: true,
     idempotent: false,
     args: z.object({
       serviceType: z.string().min(2).max(160).describe('What to book, e.g. "a dental checkup" or "a table for four".'),

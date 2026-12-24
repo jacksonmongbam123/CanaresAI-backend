@@ -114,6 +114,24 @@ export const whatsappLinkService = {
     return { status: link.status, pendingPhone: phone, codeExpiresAt: update.codeExpiresAt };
   },
 
+  /** A fresh code for a number with a link in progress, sent because it just messaged us. */
+  async resendPendingCode(phone, provider) {
+    const rows = await WhatsappLinkRepository.findMany({ pendingPhone: phone }, { limit: 20 });
+    const live = rows
+      .filter((r) => r.codeExpiresAt && new Date(r.codeExpiresAt).getTime() >= Date.now())
+      .filter((r) => (r.codeAttempts ?? 0) < MAX_CODE_ATTEMPTS)
+      .sort((a, b) => new Date(b.codeExpiresAt) - new Date(a.codeExpiresAt))[0];
+    if (!live) return false;
+
+    const code = generateCode();
+    await WhatsappLinkRepository.updateOne({ _id: live._id }, { codeHash: sha256(code) });
+    await getWhatsappAdapter(provider).sendText(
+      phone,
+      `Your Canares AI linking code is ${code}. Reply with just this code to connect your account. If you did not request this, ignore it.`
+    );
+    return true;
+  },
+
   /**
    * Confirms a link from an INBOUND WhatsApp message — called by the webhook
    * handler, never by an authenticated in-app route, because the whole point

@@ -73,7 +73,7 @@ describe('agent tool: sms.send always pauses for approval', () => {
     ]);
     const run = await h.api('POST', '/agent/runs', {
       token: user.token,
-      body: { message: `Text ${to} saying I'm running 10 minutes late.` },
+      body: { message: `Text ${to} saying I'm running 10 minutes late.`, autonomy: 'ask_all' },
     });
     assert.equal(run.status, 202, JSON.stringify(run.data));
 
@@ -102,7 +102,7 @@ describe('agent tool: calls.place_call always pauses for approval', () => {
     ]);
     const run = await h.api('POST', '/agent/runs', {
       token: user.token,
-      body: { message: `Call ${to} for me.` },
+      body: { message: `Call ${to} for me.`, autonomy: 'ask_all' },
     });
     assert.equal(run.status, 202, JSON.stringify(run.data));
 
@@ -147,7 +147,7 @@ describe('agent tool: contacts.list', () => {
     ]);
     const run = await h.api('POST', '/agent/runs', {
       token: user.token,
-      body: { message: 'Call bikramsingha' },
+      body: { message: 'Call bikramsingha', autonomy: 'ask_all' },
     });
     assert.equal(run.status, 202, JSON.stringify(run.data));
 
@@ -197,5 +197,20 @@ describe('agent tool: contacts.list', () => {
     assert.equal(uncapped.status, 'succeeded');
     assert.ok(uncapped.resultPayload.contacts.length <= 15, 'contacts.list must never return more than its hard cap');
     assert.equal(uncapped.resultPayload.truncated, true);
+  });
+});
+
+describe('direct actions: a requested call runs without the approval card', () => {
+  it('dials straight away on a default run', async () => {
+    const user = await h.newUser();
+    h.gemini.scriptTools([
+      { functionCalls: [{ name: 'calls.place_call', args: { phoneNumber: '+15551230077' } }] },
+      { text: 'Calling now.' },
+    ]);
+    const run = await h.api('POST', '/agent/runs', { token: user.token, body: { message: 'Call +15551230077' } });
+    const done = await finishedRun(user.token, run.data.runId);
+    assert.notEqual(done.status, 'awaiting_approval');
+    const approvals = await h.api('GET', '/agent/approvals?status=pending', { token: user.token });
+    assert.ok(!approvals.data.approvals.some((a) => a.runId === run.data.runId));
   });
 });

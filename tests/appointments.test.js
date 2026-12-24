@@ -184,7 +184,7 @@ describe('agent tool: appointments.request', () => {
     ]);
     const created = await h.api('POST', '/agent/runs', {
       token: user.token,
-      body: { message: 'Book me a dental checkup at Smile Dental' },
+      body: { message: 'Book me a dental checkup at Smile Dental', autonomy: 'ask_all' },
     });
     assert.equal(created.status, 202, JSON.stringify(created.data));
     const run = await waitFor(async () => {

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { registerTool } from '../registry.js';
 import { callsService } from '../../../modules/calls/services/calls.service.js';
+import { toDialablePhoneNumber } from '../../../utils/phone.js';
 
 // Hard cap on how many contacts ever go back to the model in one call. Users with a
 // phone's address book synced in can easily have 100-200+ saved contacts (confirmed:
@@ -83,6 +84,29 @@ export function registerContactsTools() {
       if (result.contacts.length === 0) return `No saved contact matched (out of ${result.totalSavedContacts} total).`;
       const more = result.truncated ? `, showing top ${result.contacts.length}` : '';
       return `Found ${result.totalMatched} matching contact(s)${more}.`;
+    },
+  });
+
+  registerTool({
+    name: 'contacts.create',
+    specialist: 'communication',
+    description:
+      "Save a new contact to the user's address book. Use it when the user asks to save someone, or names a person who is not in contacts.list " +
+      'and has given their phone number (e.g. "send a reminder to Jackson 8837092377"). Check contacts.list first so you do not save a duplicate.',
+    risk: 'write',
+    idempotent: false,
+    args: z.object({
+      name: z.string().min(1).max(120),
+      phoneNumber: z.string().min(6).max(20).describe('With country code, e.g. +918837092377. A 10-digit Indian mobile gets +91.'),
+    }),
+    async handler(ctx, args) {
+      const digits = args.phoneNumber.replace(/[^\d+]/g, '');
+      const phoneNumber = /^[6-9]\d{9}$/.test(digits) ? `+91${digits}` : toDialablePhoneNumber(args.phoneNumber);
+      const contact = await callsService.createContact(ctx.userId, { name: args.name, phoneNumber });
+      return { id: String(contact._id), name: contact.name, phoneNumber: contact.phoneNumber };
+    },
+    summarize(result) {
+      return `Saved contact ${result.name} (${result.phoneNumber}).`;
     },
   });
 }

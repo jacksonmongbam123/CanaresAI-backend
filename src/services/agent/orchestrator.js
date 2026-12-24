@@ -156,7 +156,7 @@ function computeTaint(steps) {
 }
 
 function computeWriteCount(steps) {
-  return steps.filter((s) => s.type === 'tool_call' && s.status === 'succeeded' && s.risk === 'write').length;
+  return steps.filter((s) => s.type === 'tool_call' && s.status === 'succeeded' && (s.risk === 'write' || getTool(s.toolName)?.direct)).length;
 }
 
 /** Task 5: how many tool calls each specialist has already made this run, recomputed
@@ -576,7 +576,7 @@ export async function processRun(runId) {
         continue;
       }
 
-      const decision = requiresApproval({ risk: tool.risk, autonomy: run.autonomy, tainted, writeCountThisRun: writeCount, writeCap: DEFAULT_WRITE_CAP_PER_RUN });
+      const decision = requiresApproval({ risk: tool.risk, autonomy: run.autonomy, tainted, writeCountThisRun: writeCount, writeCap: DEFAULT_WRITE_CAP_PER_RUN, direct: tool.direct });
 
       if (decision.approval) {
         const argsHash = argsHashForDedup;
@@ -626,7 +626,7 @@ export async function processRun(runId) {
       const executed = await executeStep({ run, index, tool, args, requestId: run.requestId, specialistId, deadlineAt, userTimezone });
       steps = [...steps, executed];
       if (specialistId) specialistCallCounts[specialistId] = (specialistCallCounts[specialistId] || 0) + 1;
-      if (executed.status === 'succeeded' && tool.risk === 'write') writeCount += 1;
+      if (executed.status === 'succeeded' && (tool.risk === 'write' || tool.direct)) writeCount += 1;
       if (executed.status === 'succeeded' && tool.taintSource) tainted = true;
       await AgentRunRepository.updateOne({ _id: runId }, { stepCount: steps.length, tokensUsed });
       emitToUser(String(run.userId), SOCKET_EVENTS.AGENT_STEP, {

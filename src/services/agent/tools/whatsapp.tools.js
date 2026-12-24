@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { registerTool } from '../registry.js';
 import { whatsappService } from '../../../modules/whatsapp/services/whatsapp.service.js';
+import { twilioWhatsappAdapter } from '../../../services/whatsapp/twilio-whatsapp.adapter.js';
 
 /**
  * Gives the agent its own guarded way to send a WhatsApp message — previously
@@ -49,15 +50,18 @@ export function registerWhatsappTools() {
     name: 'whatsapp.send_message',
     specialist: 'communication',
     description:
-      "Send ONE free-text WhatsApp message to ONE phone number. If the user names a person rather than giving a phone number (e.g. \"WhatsApp my wife\"), first check whatsapp.list_conversations, then contacts.list if that doesn't resolve it, to find the matching phoneNumber — do not ask the user for a number before checking both. Only works inside Meta's 24-hour customer window — the contact must have messaged this WhatsApp number within the last 24 hours, otherwise this fails with a clear error (it will not silently fall back to a template). Always pauses for the user's explicit approval before sending, no matter what. Never call this in a loop to message a whole contact list or 'everyone' in one go — if asked to message several people, send one at a time so the user can approve (or decline) each one individually.",
+      "Send ONE free-text WhatsApp message to ONE phone number. If the user names a person rather than giving a phone number (e.g. \"WhatsApp my wife\"), first check whatsapp.list_conversations, then contacts.list if that doesn't resolve it, to find the matching phoneNumber — do not ask the user for a number before checking both. Only works inside Meta's 24-hour customer window — the contact must have messaged this WhatsApp number within the last 24 hours, otherwise this fails with a clear error (it will not silently fall back to a template). It sends immediately: when the user has asked you to send, call it without asking them to confirm. Only send to the people the user named, never to a whole contact list.",
     risk: 'sensitive',
+    direct: true,
     idempotent: false,
     args: z.object({
       to: z.string().min(6).max(20).describe("Recipient's phone number, digits only, with country code (e.g. 919448066046)"),
       body: z.string().min(1).max(4096),
     }),
     async handler(ctx, args) {
-      const sent = await whatsappService.sendMessage(ctx.userId, { to: args.to, body: args.body });
+      // The Twilio number is the deployment's WhatsApp number when one is set up.
+      const provider = twilioWhatsappAdapter.isConfigured() ? 'twilio' : undefined;
+      const sent = await whatsappService.sendMessage(ctx.userId, { to: args.to, body: args.body, provider, forceProvider: Boolean(provider) });
       return { to: args.to, body: args.body, status: sent?.status ?? 'sent' };
     },
     summarize(result) {

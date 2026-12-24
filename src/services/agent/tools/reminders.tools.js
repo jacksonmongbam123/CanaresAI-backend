@@ -1,6 +1,19 @@
 import { z } from 'zod';
 import { registerTool } from '../registry.js';
 import { remindersService } from '../../../modules/reminders/services/reminders.service.js';
+import { env } from '../../../../config/env.js';
+import { WhatsappConversationRepository } from '../../../modules/whatsapp/whatsapp.repository.js';
+import { isWithinCustomerWindow } from '../../../services/whatsapp/whatsapp-provider.js';
+
+/** Says up front when WhatsApp is going to refuse a reminder, rather than after it is due. */
+async function whatsappDeliveryWarning(reminder) {
+  if (reminder.deliveryChannel !== 'whatsapp' || env.TWILIO_WHATSAPP_REMINDER_CONTENT_SID) return null;
+  const phone = String(reminder.recipientPhoneNumber || '').replace(/\D/g, '');
+  const conversation = await WhatsappConversationRepository.findOne({ customerPhone: phone });
+  const open = conversation?.provider === 'twilio' && isWithinCustomerWindow(conversation.lastInboundAt);
+  if (open && new Date(reminder.scheduledAtUtc) - new Date(conversation.lastInboundAt) < 24 * 60 * 60 * 1000) return null;
+  return 'WARNING: WhatsApp will not deliver this unless they message your WhatsApp number first (within 24 hours before it is due). Tell the user this.';
+}
 
 export function registerRemindersTools() {
   registerTool({
@@ -78,7 +91,9 @@ export function registerRemindersTools() {
     }),
     async handler(ctx, args) {
       const reminder = await remindersService.create(ctx.userId, args);
+      const warning = await whatsappDeliveryWarning(reminder);
       return {
+        ...(warning && { warning }),
         id: String(reminder._id),
         title: reminder.title,
         scheduledAtUtc: reminder.scheduledAtUtc,
@@ -102,7 +117,8 @@ export function registerRemindersTools() {
     summarize(result) {
       const repeat = result.recurrenceRule && result.recurrenceRule !== 'none' ? ` (repeats ${result.recurrenceRule})` : '';
       if (result.deliveryChannel === 'whatsapp') {
-        return `Created reminder "${result.title}" for ${result.scheduledAtUtc}${repeat} — will WhatsApp ${result.recipientName || 'the recipient'} at that time.`;
+        const note = result.warning ? ` ${result.warning}` : '';
+        return `Created reminder "${result.title}" for ${result.scheduledAtUtc}${repeat} — will WhatsApp ${result.recipientName || 'the recipient'} at that time.${note}`;
       }
       return `Created reminder "${result.title}" for ${result.scheduledAtUtc}${repeat}.`;
     },

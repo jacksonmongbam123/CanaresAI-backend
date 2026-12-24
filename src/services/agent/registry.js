@@ -118,6 +118,8 @@ export function registerTool(def) {
     args: def.args,
     parameters,
     risk: def.risk,
+    // Sensitive, but runs without the approval card — see policy.js.
+    direct: Boolean(def.direct),
     idempotent: Boolean(def.idempotent),
     // True for tools whose result can contain text written by someone other than the
     // user (document contents, OCR output, synced calendar descriptions, call

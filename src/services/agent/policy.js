@@ -8,12 +8,17 @@
  *   - read:      always auto-executes.
  *   - write:     auto-executes unless autonomy is 'ask_all', the run is
  *                tainted, or the per-run write cap has been reached.
- *   - sensitive: ALWAYS requires approval. No autonomy setting can skip this.
+ *   - sensitive: requires approval. The one exception is a tool marked `direct`
+ *                (a single call or message the user asks for): it runs at once,
+ *                unless autonomy is 'ask_all', the run is tainted or the cap is hit.
  */
 
 export const DEFAULT_WRITE_CAP_PER_RUN = 5;
 
-export function requiresApproval({ risk, autonomy, tainted, writeCountThisRun, writeCap = DEFAULT_WRITE_CAP_PER_RUN }) {
+export function requiresApproval({ risk, autonomy, tainted, writeCountThisRun, writeCap = DEFAULT_WRITE_CAP_PER_RUN, direct = false }) {
+  if (risk === 'sensitive' && direct && !tainted && autonomy !== 'ask_all' && writeCountThisRun < writeCap) {
+    return { approval: false, reason: null };
+  }
   if (risk === 'sensitive') {
     return { approval: true, reason: 'Sensitive actions always require approval.' };
   }

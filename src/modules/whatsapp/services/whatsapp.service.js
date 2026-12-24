@@ -243,7 +243,7 @@ export const whatsappService = {
    * to (an explicit `provider` here only decides the channel for a brand new
    * conversation).
    */
-  async sendMessage(userId, { to, body, templateName, languageCode, components, provider }) {
+  async sendMessage(userId, { to, body, templateName, languageCode, components, provider, forceProvider = false }) {
     const phone = normalisePhone(to);
     const useTemplate = Boolean(templateName);
 
@@ -254,7 +254,10 @@ export const whatsappService = {
     // Validate before creating anything: a refused send must not leave an
     // empty conversation sitting in the list.
     const existing = await WhatsappConversationRepository.findOne({ customerPhone: phone });
-    if (!useTemplate && !isWithinCustomerWindow(existing?.lastInboundAt)) {
+    // With forceProvider the message must leave from that provider's number, and the
+    // 24-hour window only counts if the person last wrote to that same number.
+    const sameNumber = !forceProvider || normaliseWhatsappProvider(existing?.provider) === normaliseWhatsappProvider(provider);
+    if (!useTemplate && !(sameNumber && isWithinCustomerWindow(existing?.lastInboundAt))) {
       throw new AppError(
         409,
         ERROR_CODES.CONFLICT,
@@ -263,7 +266,7 @@ export const whatsappService = {
     }
 
     const conversation = existing ?? (await getOrCreateConversation(phone, { provider }));
-    const adapter = getWhatsappAdapter(existing?.provider ?? conversation.provider ?? provider);
+    const adapter = getWhatsappAdapter(forceProvider ? provider : (existing?.provider ?? conversation.provider ?? provider));
 
     const record = await WhatsappMessageRepository.create({
       // Who sent it, for attribution; it does not restrict who can read it.
@@ -403,6 +406,10 @@ export const whatsappService = {
           continue;
         }
 
+        // Someone linking their number who has only said "hi": their message has just
+        // opened the 24-hour window, so the code can now be delivered.
+        if (await whatsappLinkService.resendPendingCode(phone, provider)) continue;
+
         const conversation = await getOrCreateConversation(phone, {
           customerName: incoming.contactName,
           provider,
@@ -427,6 +434,8 @@ export const whatsappService = {
         await WhatsappConversationRepository.updateOne(
           { _id: conversation._id },
           {
+            // Replies go out from whichever number they last wrote to.
+            provider: normaliseWhatsappProvider(provider),
             lastInboundAt: incoming.timestamp ?? new Date().toISOString(),
             lastMessagePreview: preview(incoming.body ?? `[${incoming.type}]`),
             unreadCount: (conversation.unreadCount ?? 0) + 1,

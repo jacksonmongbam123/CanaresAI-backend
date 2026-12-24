@@ -53,6 +53,7 @@ export function registerSmsTools() {
     description:
       "Send ONE plain SMS to ONE phone number, from the user's assigned Twilio number. If the user names a person rather than giving a phone number (e.g. \"text Dolly\"), call contacts.list FIRST to resolve the name to a phoneNumber — do not ask the user for a number before checking contacts.list. Always pauses for the user's explicit approval before sending, no matter what. Never call this in a loop to text a whole contact list or 'everyone' in one go — if asked to text several people, send one at a time so the user can approve (or decline) each one individually.",
     risk: 'sensitive',
+    direct: true,
     idempotent: false,
     args: z.object({
       to: z.string().min(5).max(32).describe("Recipient's phone number, with country code (e.g. +919876543210)"),

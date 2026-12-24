@@ -111,11 +111,13 @@ export const twilioWhatsappAdapter = {
    * TWILIO_WHATSAPP_AGENT_CONTENT_SID and TWILIO_WHATSAPP_REMINDER_CONTENT_SID
    * in config/env.js), so there is nothing to fill in.
    */
-  async sendTemplate(to, contentSid) {
+  async sendTemplate(to, contentSid, languageCode, variables) {
     const payload = await callTwilio({
       From: waAddress(env.TWILIO_WHATSAPP_NUMBER),
       To: waAddress(to),
       ContentSid: contentSid,
+      // {"1": "..."} fills {{1}} in the template. Meta's `components` array is not used here.
+      ContentVariables: variables && !Array.isArray(variables) ? JSON.stringify(variables) : undefined,
       StatusCallback: env.TWILIO_WHATSAPP_STATUS_CALLBACK_URL || undefined,
     });
     return { messages: [{ id: payload.sid }] };

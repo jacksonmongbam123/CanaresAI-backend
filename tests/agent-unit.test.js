@@ -215,3 +215,13 @@ describe('current date/time grounding (prompts.js)', () => {
     assert.ok(withPlan.parts.some((p) => /\(timezone: Asia\/Kolkata\)/.test(p.text)), 'a UTC-default user should still ground to IST');
   });
 });
+
+describe('policy: direct actions', () => {
+  const base = { risk: 'sensitive', direct: true, autonomy: 'ask_sensitive', tainted: false, writeCountThisRun: 0 };
+  it('runs a direct action at once', () => assert.equal(requiresApproval(base).approval, false));
+  it('still asks after untrusted content, under ask_all, or past the cap', () => {
+    for (const change of [{ tainted: true }, { autonomy: 'ask_all' }, { writeCountThisRun: DEFAULT_WRITE_CAP_PER_RUN }]) {
+      assert.equal(requiresApproval({ ...base, ...change }).approval, true);
+    }
+  });
+});

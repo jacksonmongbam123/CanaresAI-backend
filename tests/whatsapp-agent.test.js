@@ -366,7 +366,7 @@ describe('agent tool: whatsapp.send_message / whatsapp.list_conversations', () =
     ]);
     const sendRun = await h.api('POST', '/agent/runs', {
       token: user.token,
-      body: { message: `Tell ${contactPhone} on WhatsApp that the quotation is on its way.` },
+      body: { message: `Tell ${contactPhone} on WhatsApp that the quotation is on its way.`, autonomy: 'ask_all' },
     });
     const { runId } = sendRun.data;
 
@@ -405,7 +405,7 @@ describe('agent tool: whatsapp.send_message / whatsapp.list_conversations', () =
     ]);
     const run = await h.api('POST', '/agent/runs', {
       token: user.token,
-      body: { message: `Message ${contactPhone} on WhatsApp saying Hello there.` },
+      body: { message: `Message ${contactPhone} on WhatsApp saying Hello there.`, autonomy: 'ask_all' },
     });
 
     const paused = await finishedRun(user.token, run.data.runId);

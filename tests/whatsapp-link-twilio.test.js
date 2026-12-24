@@ -27,4 +27,18 @@ describe('WhatsApp link code over Twilio', () => {
     assert.match(calls[0].form.get('Body'), /linking code is \d{6}/);
     mock.restoreAll();
   });
+
+  it('sends a fresh code when a number with a pending link messages us', async () => {
+    const bodies = [];
+    mock.method(globalThis, 'fetch', async (url, options) => {
+      bodies.push(options.body.get('Body'));
+      return new Response(JSON.stringify({ sid: 'SM2' }), { status: 201 });
+    });
+    await whatsappLinkService.requestLink('64b000000000000000000002', '919000000002');
+    assert.equal(await whatsappLinkService.resendPendingCode('919000000002', 'twilio'), true);
+    const code = /\d{6}/.exec(bodies.at(-1))[0];
+    assert.ok(await whatsappLinkService.confirmLinkByCode('919000000002', code, 'twilio'));
+    assert.equal(await whatsappLinkService.resendPendingCode('919000000002', 'twilio'), false);
+    mock.restoreAll();
+  });
 });
