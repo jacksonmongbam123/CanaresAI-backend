@@ -33,7 +33,9 @@ const reminderSchema = new Schema(
     // optional call-escalation) to the user who created the reminder.
     // 'whatsapp': "remind <person> to ..." — at the scheduled time this instead
     // sends a WhatsApp message to recipientPhoneNumber, so the reminder reaches
-    // someone other than the user (see reminder.worker.js). Call-escalation is
+    // someone other than the user (see reminder.worker.js). Always delivered
+    // over the Twilio WhatsApp provider specifically, not Meta's (the business's
+    // other, main WhatsApp number) — see whatsapp-provider.js. Call-escalation is
     // meaningless for this channel (there is no "did the user read it" to escalate
     // on) and is forced off in remindersService.create/update.
     deliveryChannel: { type: String, enum: ['self', 'whatsapp'], default: 'self' },

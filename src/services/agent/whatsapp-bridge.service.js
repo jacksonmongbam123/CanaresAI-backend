@@ -143,8 +143,13 @@ export const whatsappAgentBridge = {
    * to ordinary handling.
    */
   async handleApprovalReply(link, incoming, requestId) {
-    const replyId = incoming.interactiveReplyId;
-    const match = /^(approve|reject):([a-f0-9]{24})$/i.exec(replyId ?? '');
+    // A true button payload (Meta's tappable quick replies) is the normal
+    // case; Twilio has no equivalent ad-hoc button (see
+    // twilio-whatsapp.adapter.js's sendInteractiveButtons), so its "buttons"
+    // are a typed reply of the same "approve:<id>"/"reject:<id>" text instead
+    // — falling back to the message body here is what makes that work.
+    const replyId = incoming.interactiveReplyId || incoming.body;
+    const match = /^(approve|reject):([a-f0-9]{24})$/i.exec(String(replyId ?? '').trim());
     if (!match) return false;
 
     const [, action, approvalId] = match;
@@ -178,19 +183,25 @@ export const whatsappAgentBridge = {
       return;
     }
 
+    const provider = link.provider === 'twilio' ? 'twilio' : 'meta';
+
     if (isWithinCustomerWindow(link.lastInboundAt)) {
       await enqueueJob(
         QUEUES.WHATSAPP_OUTBOUND,
         jobName,
-        { phone: link.phone, kind: buttons ? 'interactive' : 'text', text, buttons },
+        { phone: link.phone, provider, kind: buttons ? 'interactive' : 'text', text, buttons },
         { jobId }
       );
       return;
     }
 
-    if (!env.WHATSAPP_AGENT_TEMPLATE_NAME) {
+    const templateName =
+      provider === 'twilio' ? env.TWILIO_WHATSAPP_AGENT_CONTENT_SID : env.WHATSAPP_AGENT_TEMPLATE_NAME;
+    if (!templateName) {
       logger.warn(
-        'WhatsApp agent delivery skipped: outside the 24-hour customer window and no WHATSAPP_AGENT_TEMPLATE_NAME is configured',
+        `WhatsApp agent delivery skipped: outside the 24-hour customer window and no ${
+          provider === 'twilio' ? 'TWILIO_WHATSAPP_AGENT_CONTENT_SID' : 'WHATSAPP_AGENT_TEMPLATE_NAME'
+        } is configured`,
         { jobId }
       );
       return;
@@ -201,8 +212,9 @@ export const whatsappAgentBridge = {
       jobName,
       {
         phone: link.phone,
+        provider,
         kind: 'template',
-        templateName: env.WHATSAPP_AGENT_TEMPLATE_NAME,
+        templateName,
         languageCode: env.WHATSAPP_AGENT_TEMPLATE_LANG,
       },
       { jobId }

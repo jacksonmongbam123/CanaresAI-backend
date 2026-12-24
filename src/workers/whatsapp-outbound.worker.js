@@ -6,27 +6,29 @@
  * queues/definitions/queues.js) applies to delivery without the orchestrator
  * needing to know anything about WhatsApp at all.
  */
-import { whatsappAdapter } from '../services/whatsapp/whatsapp.adapter.js';
+import { getWhatsappAdapter } from '../services/whatsapp/whatsapp-provider.js';
 import { logger } from '../utils/logger.js';
 
 export async function processWhatsappOutboundJob(data) {
-  const { phone, kind, text, buttons, templateName, languageCode } = data;
+  const { phone, provider, kind, text, buttons, templateName, languageCode } = data;
   if (!phone) return;
+  const adapter = getWhatsappAdapter(provider);
 
   if (kind === 'template') {
     // Outside the 24-hour customer window — see whatsapp-bridge.service.js's
-    // _deliver. Meta only allows an approved template here, no free text.
-    await whatsappAdapter.sendTemplate(phone, templateName, languageCode);
-    logger.info('WhatsApp agent outbound sent', { phone, kind, templateName });
+    // _deliver. Only an approved template is allowed here, no free text,
+    // whichever provider this link is on.
+    await adapter.sendTemplate(phone, templateName, languageCode);
+    logger.info('WhatsApp agent outbound sent', { phone, provider, kind, templateName });
     return;
   }
 
   if (kind === 'interactive' && Array.isArray(buttons) && buttons.length > 0) {
-    await whatsappAdapter.sendInteractiveButtons(phone, text, buttons);
-    logger.info('WhatsApp agent outbound sent', { phone, kind });
+    await adapter.sendInteractiveButtons(phone, text, buttons);
+    logger.info('WhatsApp agent outbound sent', { phone, provider, kind });
     return;
   }
 
-  await whatsappAdapter.sendText(phone, text);
-  logger.info('WhatsApp agent outbound sent', { phone, kind: 'text' });
+  await adapter.sendText(phone, text);
+  logger.info('WhatsApp agent outbound sent', { phone, provider, kind: 'text' });
 }

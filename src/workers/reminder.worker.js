@@ -11,6 +11,12 @@ import { notificationService } from '../services/email/notification.service.js';
 import { emitToUser } from '../sockets/events.js';
 import { logger } from '../utils/logger.js';
 
+// Reminders-to-a-contact go out over Twilio's WhatsApp number specifically
+// (not Meta's), by explicit choice: the business's main Meta-provider number
+// stays the customer-support inbox, and the Twilio number is the one meant to
+// carry this kind of one-off, user-triggered outbound message.
+const REMINDER_WHATSAPP_PROVIDER = 'twilio';
+
 /** A reminder saved with an unknown timezone name must still fire: fall back to UTC when formatting. */
 function formatDueTime(scheduledAt, timezone) {
   const date = new Date(scheduledAt);
@@ -34,10 +40,17 @@ function formatDueTime(scheduledAt, timezone) {
 async function sendWhatsappReminder(userId, reminder) {
   const body = `Reminder: ${reminder.title}`;
   try {
-    await whatsappService.sendMessage(userId, { to: reminder.recipientPhoneNumber, body });
+    await whatsappService.sendMessage(userId, {
+      to: reminder.recipientPhoneNumber,
+      body,
+      provider: REMINDER_WHATSAPP_PROVIDER,
+    });
     return { delivered: true };
   } catch (err) {
-    const templateName = env.WHATSAPP_REMINDER_TEMPLATE_NAME || env.WHATSAPP_AGENT_TEMPLATE_NAME;
+    // Twilio addresses templates by ContentSid, not Meta's name+language pair
+    // (languageCode is accepted by sendMessage/the adapter for call-site
+    // parity but ignored on this provider — see twilio-whatsapp.adapter.js).
+    const templateName = env.TWILIO_WHATSAPP_REMINDER_CONTENT_SID;
     if (!templateName) {
       return { delivered: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -45,7 +58,7 @@ async function sendWhatsappReminder(userId, reminder) {
       await whatsappService.sendMessage(userId, {
         to: reminder.recipientPhoneNumber,
         templateName,
-        languageCode: env.WHATSAPP_REMINDER_TEMPLATE_LANG || env.WHATSAPP_AGENT_TEMPLATE_LANG,
+        provider: REMINDER_WHATSAPP_PROVIDER,
       });
       return { delivered: true };
     } catch (templateErr) {

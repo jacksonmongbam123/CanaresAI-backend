@@ -1,5 +1,6 @@
 import { sendSuccess } from '../../../utils/response.js';
 import { whatsappAdapter } from '../../../services/whatsapp/whatsapp.adapter.js';
+import { telephonyAdapter } from '../../../services/telephony/telephony.adapter.js';
 import { whatsappService } from '../services/whatsapp.service.js';
 import { whatsappLinkService } from '../services/whatsapp-link.service.js';
 import { whatsappEmbeddedSignupService } from '../services/whatsapp-embedded-signup.service.js';
@@ -154,6 +155,71 @@ export const whatsappController = {
 
       whatsappService.handleWebhook(req.body, req.requestId).catch((err) => {
         logger.error('WhatsApp webhook processing failed', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * Twilio's inbound-message webhook for the WhatsApp-enabled number — same
+   * shared code path as Meta's receiveWebhook above (whatsappService.handleWebhook),
+   * just a different signature scheme and payload shape. Twilio's signature
+   * covers the exact URL plus the already-parsed form fields (no raw-body
+   * capture needed, unlike Meta's byte-exact HMAC), and telephonyAdapter's
+   * verifier is the same one already used for the Calls/SMS Twilio webhooks.
+   */
+  receiveTwilioWebhook(req, res, next) {
+    try {
+      const fullUrl = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
+      const valid = telephonyAdapter.verifyTwilioSignature({
+        url: fullUrl,
+        payload: req.body || {},
+        signatureHeader: req.header('x-twilio-signature'),
+      });
+      if (!valid) {
+        logger.warn('Rejected Twilio WhatsApp webhook with an invalid signature');
+        res.status(401).json({ success: false, error: { code: 'WEBHOOK_VERIFICATION_FAILED' } });
+        return;
+      }
+
+      // Acknowledge immediately: Twilio retries anything slower than ~15s, and a
+      // retry storm is worse than a late reply (same reasoning as Meta's route).
+      res.type('text/xml').status(200).send('<?xml version="1.0" encoding="UTF-8"?><Response></Response>');
+
+      whatsappService.handleWebhook(req.body, req.requestId, 'twilio').catch((err) => {
+        logger.error('Twilio WhatsApp webhook processing failed', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /** Twilio's separate delivery-status webhook for the WhatsApp number (see
+   *  whatsappService.handleStatusCallback's own doc comment for why this is
+   *  a second route rather than folded into receiveTwilioWebhook above). */
+  receiveTwilioStatusWebhook(req, res, next) {
+    try {
+      const fullUrl = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
+      const valid = telephonyAdapter.verifyTwilioSignature({
+        url: fullUrl,
+        payload: req.body || {},
+        signatureHeader: req.header('x-twilio-signature'),
+      });
+      if (!valid) {
+        logger.warn('Rejected Twilio WhatsApp status webhook with an invalid signature');
+        res.status(401).json({ success: false, error: { code: 'WEBHOOK_VERIFICATION_FAILED' } });
+        return;
+      }
+
+      res.status(200).json({ received: true });
+
+      whatsappService.handleStatusCallback(req.body, req.requestId).catch((err) => {
+        logger.error('Twilio WhatsApp status webhook processing failed', {
           error: err instanceof Error ? err.message : String(err),
         });
       });

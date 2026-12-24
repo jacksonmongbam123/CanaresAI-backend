@@ -81,14 +81,26 @@ const envSchema = z.object({
   // whatsapp-bridge.service.js) — the run itself is still visible in-app.
   WHATSAPP_AGENT_TEMPLATE_NAME: optionalString,
   WHATSAPP_AGENT_TEMPLATE_LANG: z.string().trim().default('en_US'),
-  // Same idea, for a reminder with deliveryChannel 'whatsapp' ("remind Jackson to
-  // call me at 5am") firing outside the 24-hour window with the recipient's
-  // number — an approved template for reminder-style notifications. Falls back to
-  // WHATSAPP_AGENT_TEMPLATE_NAME in reminder.worker.js if left unset, since both
-  // are "plain task/reminder notification" templates; set this separately only if
-  // the approved wording needs to differ for a third-party recipient.
-  WHATSAPP_REMINDER_TEMPLATE_NAME: optionalString,
-  WHATSAPP_REMINDER_TEMPLATE_LANG: optionalString,
+  // Twilio as a second WhatsApp provider alongside Meta's Cloud API above (kept,
+  // unchanged) — see src/services/whatsapp/twilio-whatsapp.adapter.js. Reuses
+  // TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN already configured for Calls/SMS; this
+  // is just which of the account's numbers is WhatsApp-enabled, e.g. "+12172927435"
+  // (digits or E.164 with '+', either is accepted).
+  TWILIO_WHATSAPP_NUMBER: optionalString,
+  // Where Twilio POSTs delivery status for a WhatsApp message sent via Twilio.
+  // Derived from APP_URL when left blank (see env export below), same idea as
+  // TWILIO_RELAY_WS_URL.
+  TWILIO_WHATSAPP_STATUS_CALLBACK_URL: optionalString,
+  // Twilio Content API ContentSid for a plain, variable-free template, sent
+  // instead of free text when a reminder-to-a-contact (deliveryChannel
+  // 'whatsapp', e.g. "remind Jackson to call me at 5am" — always delivered via
+  // Twilio, not Meta, see reminder.worker.js) fires outside the 24-hour window.
+  // Twilio addresses templates by ContentSid, not Meta's name+language pair.
+  TWILIO_WHATSAPP_REMINDER_CONTENT_SID: optionalString,
+  // Same idea, for the agent's own task/approval notifications back to its
+  // linked owner number (whatsapp-bridge.service.js) — the Twilio-provider
+  // equivalent of WHATSAPP_AGENT_TEMPLATE_NAME.
+  TWILIO_WHATSAPP_AGENT_CONTENT_SID: optionalString,
   // Meta Embedded Signup — lets a customer business connect their own WABA
   // through our app instead of us hand-configuring one number per customer
   // (see whatsapp-embedded-signup.service.js). APP_ID is public (shipped to
@@ -227,10 +239,13 @@ export const env = {
   ),
   HAS_TWILIO: Boolean(raw.TWILIO_ACCOUNT_SID && raw.TWILIO_AUTH_TOKEN),
   HAS_TWILIO_VERIFY: Boolean(raw.TWILIO_ACCOUNT_SID && raw.TWILIO_AUTH_TOKEN && raw.TWILIO_VERIFY_SERVICE_SID),
+  HAS_TWILIO_WHATSAPP: Boolean(raw.TWILIO_ACCOUNT_SID && raw.TWILIO_AUTH_TOKEN && raw.TWILIO_WHATSAPP_NUMBER),
   // wss:// derived from APP_URL (http->ws, https->wss) when not explicitly set.
   TWILIO_RELAY_WS_URL:
     raw.TWILIO_RELAY_WS_URL ||
     `${raw.APP_URL.replace(/^https/, 'wss').replace(/^http/, 'ws')}/ws/telephony/relay`,
+  TWILIO_WHATSAPP_STATUS_CALLBACK_URL:
+    raw.TWILIO_WHATSAPP_STATUS_CALLBACK_URL || `${raw.APP_URL}/api/v1/webhooks/whatsapp/twilio/status`,
   HAS_GROQ: Boolean(raw.GROQ_API_KEY),
   HAS_TAVILY: Boolean(raw.TAVILY_API_KEY),
   WHATSAPP_GRAPH_VERSION: raw.WHATSAPP_GRAPH_VERSION || 'v21.0',

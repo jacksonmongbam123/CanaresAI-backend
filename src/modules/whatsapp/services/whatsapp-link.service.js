@@ -118,7 +118,7 @@ export const whatsappLinkService = {
    * link (meaning: this is not a linking attempt, handle the message as
    * ordinary shared-inbox traffic instead).
    */
-  async confirmLinkByCode(phone, rawText) {
+  async confirmLinkByCode(phone, rawText, provider = 'meta') {
     const code = String(rawText ?? '').trim();
     if (!/^\d{6}$/.test(code)) return null;
 
@@ -167,6 +167,7 @@ export const whatsappLinkService = {
           codeAttempts: 0,
           linkedAt: new Date().toISOString(),
           revokedAt: null,
+          provider: provider === 'twilio' ? 'twilio' : 'meta',
         }
       );
       logger.info('WhatsApp number linked', { userId: candidate.userId });

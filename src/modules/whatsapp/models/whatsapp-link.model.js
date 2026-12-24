@@ -44,6 +44,11 @@ const whatsappLinkSchema = new Schema(
     revokedAt: { type: Date, default: null },
     notifyOnRunCompleted: { type: Boolean, default: true },
     notifyOnApprovalRequired: { type: Boolean, default: true },
+    // Which business WhatsApp number this user linked to — the number that
+    // confirmed their link code, and the one their agent-run replies go back
+    // out on (see whatsapp-bridge.service.js). 'meta' default keeps every link
+    // created before Twilio WhatsApp support existed working unchanged.
+    provider: { type: String, enum: ['meta', 'twilio'], default: 'meta' },
     // Last time a message actually arrived from this number (link-code
     // confirmations included). This is what the 24-hour customer-service
     // window for agent-originated replies is computed against — the shared

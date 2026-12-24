@@ -5,6 +5,8 @@ import {
   parseWebhookPayload,
   whatsappAdapter,
 } from '../../../services/whatsapp/whatsapp.adapter.js';
+import { parseInboundMessage, parseStatusCallback } from '../../../services/whatsapp/twilio-whatsapp.adapter.js';
+import { getWhatsappAdapter, normaliseWhatsappProvider } from '../../../services/whatsapp/whatsapp-provider.js';
 import { env } from '../../../../config/env.js';
 import { whatsappAgentBridge } from '../../../services/agent/whatsapp-bridge.service.js';
 import { notificationService } from '../../../services/email/notification.service.js';
@@ -54,8 +56,14 @@ function normalisePhone(value) {
  * person's own and stay private to them.
  */
 
-/** One thread per customer number, shared by everyone. */
-async function getOrCreateConversation(customerPhone, { customerName } = {}) {
+/**
+ * One thread per customer number, shared by everyone. `provider` only ever
+ * applies to a NEW conversation — once created, a conversation stays on
+ * whichever number/API first saw this customer, so replies always go out
+ * the same way the customer's messages came in (see whatsapp.model.js's
+ * provider field comment).
+ */
+async function getOrCreateConversation(customerPhone, { customerName, provider } = {}) {
   const existing = await WhatsappConversationRepository.findOne({ customerPhone });
   if (existing) {
     if (customerName && customerName !== existing.customerName) {
@@ -72,6 +80,7 @@ async function getOrCreateConversation(customerPhone, { customerName } = {}) {
     customerPhone,
     customerName: customerName ?? null,
     autoReplyEnabled: true,
+    provider: normaliseWhatsappProvider(provider),
   });
 }
 
@@ -143,6 +152,38 @@ async function notifyNewInboundMessage(conversation, phone, incoming) {
   }
 }
 
+/**
+ * One delivery-status update (sent/delivered/read/failed), from either
+ * provider: Meta bundles several into the same webhook payload as inbound
+ * messages; Twilio posts each one to its own separate StatusCallback
+ * webhook. Either way, by the time it gets here it's the same shape, and
+ * the only thing that matters next is which of our own records it updates.
+ */
+async function applyStatusUpdate(update) {
+  if (!update.waMessageId) return;
+  // Diagnostic: the provider's actual delivery outcome for EVERY outbound
+  // message, including ones we don't keep a record of (link verification
+  // codes aren't stored in WhatsappMessageRepository) — this is the only
+  // place that outcome is ever visible, since neither provider lets you
+  // query it after the fact, only push it here once via webhook.
+  logger.info('WhatsApp delivery status', {
+    waMessageId: update.waMessageId,
+    recipient: update.recipient,
+    status: update.status,
+    errorMessage: update.errorMessage ?? null,
+  });
+  try {
+    await WhatsappMessageRepository.updateOne(
+      { waMessageId: update.waMessageId },
+      { status: update.status, errorMessage: update.errorMessage ?? null }
+    );
+  } catch (err) {
+    logger.warn('WhatsApp status update failed', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 export const whatsappService = {
   status() {
     return {
@@ -150,6 +191,10 @@ export const whatsappService = {
       autoReplyEnabled: env.WHATSAPP_AUTO_REPLY,
       phoneNumberId: env.WHATSAPP_PHONE_NUMBER_ID || null,
       webhookConfigured: Boolean(env.WHATSAPP_VERIFY_TOKEN && env.WHATSAPP_APP_SECRET),
+      twilio: {
+        configured: env.HAS_TWILIO_WHATSAPP,
+        number: env.TWILIO_WHATSAPP_NUMBER || null,
+      },
     };
   },
 
@@ -189,10 +234,16 @@ export const whatsappService = {
 
   /**
    * Sends a message from the business. Free-form text is only accepted inside
-   * the 24-hour window; outside it Meta requires an approved template, so we
-   * refuse early with a message that says what to do instead.
+   * the 24-hour window; outside it an approved template is required, so we
+   * refuse early with a message that says what to do instead. `provider`
+   * picks which WhatsApp number/API sends it ('meta' default, unchanged from
+   * before Twilio WhatsApp support existed) — but once a conversation with
+   * this number already exists, ITS provider always wins, so a reply never
+   * goes out on a different channel than the one the customer actually wrote
+   * to (an explicit `provider` here only decides the channel for a brand new
+   * conversation).
    */
-  async sendMessage(userId, { to, body, templateName, languageCode, components }) {
+  async sendMessage(userId, { to, body, templateName, languageCode, components, provider }) {
     const phone = normalisePhone(to);
     const useTemplate = Boolean(templateName);
 
@@ -211,7 +262,8 @@ export const whatsappService = {
       );
     }
 
-    const conversation = existing ?? (await getOrCreateConversation(phone));
+    const conversation = existing ?? (await getOrCreateConversation(phone, { provider }));
+    const adapter = getWhatsappAdapter(existing?.provider ?? conversation.provider ?? provider);
 
     const record = await WhatsappMessageRepository.create({
       // Who sent it, for attribution; it does not restrict who can read it.
@@ -226,8 +278,8 @@ export const whatsappService = {
 
     try {
       const res = useTemplate
-        ? await whatsappAdapter.sendTemplate(phone, templateName, languageCode, components ?? [])
-        : await whatsappAdapter.sendText(phone, body.trim());
+        ? await adapter.sendTemplate(phone, templateName, languageCode, components ?? [])
+        : await adapter.sendText(phone, body.trim());
 
       const waMessageId = res?.messages?.[0]?.id ?? null;
       const sent = await WhatsappMessageRepository.updateOne(
@@ -253,12 +305,19 @@ export const whatsappService = {
   },
 
   /**
-   * Handles one webhook delivery. Always resolves: Meta retries anything that
-   * is not acknowledged quickly, and a retry storm is worse than a dropped
-   * auto-reply.
+   * Handles one webhook delivery. Always resolves: both providers retry
+   * anything that is not acknowledged quickly, and a retry storm is worse
+   * than a dropped auto-reply. `provider` says which adapter delivered this
+   * payload ('meta', the default, for the existing route — Twilio's own
+   * route always passes 'twilio') and decides both how `payload` is parsed
+   * and which adapter sends any reply this handler writes back.
    */
-  async handleWebhook(payload, requestId) {
-    const { messages, statuses } = parseWebhookPayload(payload);
+  async handleWebhook(payload, requestId, provider = 'meta') {
+    const adapter = getWhatsappAdapter(provider);
+    const { messages, statuses } =
+      provider === 'twilio'
+        ? { messages: payload?.From ? [parseInboundMessage(payload)] : [], statuses: [] }
+        : parseWebhookPayload(payload);
 
     /**
      * Logged for every delivery. Without this there is no way to tell a
@@ -299,10 +358,10 @@ export const whatsappService = {
         // is ever filed into the shared inbox, so a successful link confirmation
         // never shows up there as a stray numeric message.
         if (incoming.type === 'text' && /^\d{6}$/.test(String(incoming.body ?? '').trim())) {
-          const linked = await whatsappLinkService.confirmLinkByCode(phone, incoming.body);
+          const linked = await whatsappLinkService.confirmLinkByCode(phone, incoming.body, provider);
           if (linked) {
             logger.info('WhatsApp link confirmed via inbound code', { requestId, userId: String(linked.userId) });
-            await whatsappAdapter.sendText(
+            await adapter.sendText(
               phone,
               'This WhatsApp number is now connected to your Canares AI account. You can message me here to use the assistant.'
             );
@@ -325,7 +384,7 @@ export const whatsappService = {
           const bodyWord = String(incoming.body ?? '').trim();
           if (incoming.type === 'text' && OPT_OUT_RE.test(bodyWord)) {
             await whatsappLinkService.setNotificationsEnabled(link._id, false);
-            await whatsappAdapter.sendText(
+            await adapter.sendText(
               phone,
               "You won't get Canares AI task updates on WhatsApp anymore. Reply START to turn them back on."
             );
@@ -333,7 +392,7 @@ export const whatsappService = {
           }
           if (incoming.type === 'text' && OPT_IN_RE.test(bodyWord)) {
             await whatsappLinkService.setNotificationsEnabled(link._id, true);
-            await whatsappAdapter.sendText(phone, 'Canares AI task updates are back on for this number.');
+            await adapter.sendText(phone, 'Canares AI task updates are back on for this number.');
             continue;
           }
 
@@ -346,6 +405,7 @@ export const whatsappService = {
 
         const conversation = await getOrCreateConversation(phone, {
           customerName: incoming.contactName,
+          provider,
         });
         logger.info('WhatsApp inbound filed', {
           requestId,
@@ -382,12 +442,12 @@ export const whatsappService = {
         const bodyWord = String(incoming.body ?? '').trim();
         if (incoming.type === 'text' && OPT_OUT_RE.test(bodyWord)) {
           await WhatsappConversationRepository.updateOne({ _id: conversation._id }, { autoReplyEnabled: false });
-          await whatsappAdapter.sendText(phone, "You won't receive automatic replies here anymore. Reply START to resume.");
+          await adapter.sendText(phone, "You won't receive automatic replies here anymore. Reply START to resume.");
           continue;
         }
         if (incoming.type === 'text' && OPT_IN_RE.test(bodyWord)) {
           await WhatsappConversationRepository.updateOne({ _id: conversation._id }, { autoReplyEnabled: true });
-          await whatsappAdapter.sendText(phone, 'Automatic replies are back on.');
+          await adapter.sendText(phone, 'Automatic replies are back on.');
           continue;
         }
 
@@ -401,7 +461,7 @@ export const whatsappService = {
         const reply = await draftReply(conversation, history, requestId);
         if (!reply) continue;
 
-        const sent = await whatsappAdapter.sendText(phone, reply);
+        const sent = await adapter.sendText(phone, reply);
         await WhatsappMessageRepository.create({
           conversationId: conversation._id,
           customerPhone: phone,
@@ -430,30 +490,23 @@ export const whatsappService = {
     }
 
     for (const update of statuses) {
-      if (!update.waMessageId) continue;
-      // Diagnostic: Meta's actual delivery outcome (sent/delivered/read/failed) for
-      // EVERY outbound message, including ones we don't keep a record of (link
-      // verification codes aren't stored in WhatsappMessageRepository) — this is
-      // the only place that outcome is ever visible, since Meta never lets you
-      // query it after the fact, only push it here once via webhook.
-      logger.info('WhatsApp delivery status', {
-        waMessageId: update.waMessageId,
-        recipient: update.recipient,
-        status: update.status,
-        errorMessage: update.errorMessage ?? null,
-      });
-      try {
-        await WhatsappMessageRepository.updateOne(
-          { waMessageId: update.waMessageId },
-          { status: update.status, errorMessage: update.errorMessage ?? null }
-        );
-      } catch (err) {
-        logger.warn('WhatsApp status update failed', {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
+      await applyStatusUpdate(update);
     }
 
     return { received: messages.length, stored, replied, statuses: statuses.length };
+  },
+
+  /**
+   * Twilio reports delivery status on a separate webhook (StatusCallback),
+   * rather than bundled into the same payload as inbound messages the way
+   * Meta does — this is that route's handler. Reuses the exact same
+   * per-update logic handleWebhook's own statuses loop above runs, just fed
+   * from a different parse step.
+   */
+  async handleStatusCallback(payload, requestId) {
+    const update = parseStatusCallback(payload);
+    logger.info('WhatsApp (Twilio) status webhook received', { requestId, waMessageId: update.waMessageId, status: update.status });
+    await applyStatusUpdate(update);
+    return { statuses: update.waMessageId ? 1 : 0 };
   },
 };

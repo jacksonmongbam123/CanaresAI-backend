@@ -11,6 +11,13 @@ const whatsappConversationSchema = new Schema(
     // E.164 without the leading +, exactly as Meta sends it.
     customerPhone: { type: String, required: true, unique: true, index: true },
     customerName: { type: String, default: null },
+    // Which WhatsApp number/API this conversation lives on — set once, from
+    // whichever webhook (or sendMessage call) first created it, and never
+    // changed afterwards: a customer's conversation stays on the channel they
+    // actually messaged, so replies always go out the same way they came in.
+    // 'meta' is the default so every conversation that existed before Twilio
+    // WhatsApp support was added keeps behaving exactly as it did.
+    provider: { type: String, enum: ['meta', 'twilio'], default: 'meta' },
     lastInboundAt: { type: Date, default: null },
     lastOutboundAt: { type: Date, default: null },
     lastMessagePreview: { type: String, default: '' },
