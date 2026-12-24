@@ -284,10 +284,20 @@ export const calendarService = {
     };
   },
 
-  startGoogleOAuth(userId) {
-    const state = jwt.sign({ sub: userId, purpose: 'google_calendar_oauth' }, env.JWT_ACCESS_SECRET, {
-      expiresIn: '10m',
-    });
+  /**
+   * `popup` rides inside the signed state JWT, not as a separate query
+   * param on the callback — Google's redirect_uri is fixed and only ever
+   * echoes back `code` and `state` verbatim, so `state` is the only channel
+   * guaranteed to survive the round trip to Google and back. It's what
+   * tells googleCallback below whether to tell the frontend popup to close
+   * itself (see calendar.controller.js's googleCallback).
+   */
+  startGoogleOAuth(userId, { popup = false } = {}) {
+    const state = jwt.sign(
+      { sub: userId, purpose: 'google_calendar_oauth', popup: !!popup },
+      env.JWT_ACCESS_SECRET,
+      { expiresIn: '10m' }
+    );
     const authUrl = calendarAdapter.buildGoogleAuthUrl(state);
     return { authUrl };
   },
