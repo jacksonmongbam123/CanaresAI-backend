@@ -37,7 +37,10 @@ export function registerRemindersTools() {
       'callEscalationEnabled true when the user wants to be called if they miss it (e.g. "remind me ... ' +
       'and call me if I don\'t see it") — escalationDelaySeconds controls how long it waits for the ' +
       'reminder notification to be read before placing that call (default 60s).\n\n' +
-      'By default a reminder notifies the USER THEMSELVES. For "remind <someone else> to ..." (e.g. ' +
+      'By default a reminder notifies the USER THEMSELVES. But whoever is named right after "remind" gets it: ' +
+      '"remind me to call Pradeep" is for the user, while "remind Pradeep to call me" or "remind this number to ' +
+      'call me back" is for Pradeep or that number, so it MUST use deliveryChannel "whatsapp", and the title is ' +
+      'written to them ("Please call me back"), not to the user. For "remind <someone else> to ..." (e.g. ' +
       '"remind Jackson to call me at 5am", "tell my wife to pick up the kids at 4") — where the person ' +
       'is meant to receive the reminder, not the user — set deliveryChannel to "whatsapp" and give ' +
       'recipientPhoneNumber: at the scheduled time this sends that person a WhatsApp message with the ' +
