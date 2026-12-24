@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { AppError, ERROR_CODES } from '../../../constants/errors.js';
-import { whatsappAdapter } from '../../../services/whatsapp/whatsapp.adapter.js';
+import { getWhatsappAdapter } from '../../../services/whatsapp/whatsapp-provider.js';
 import { sha256 } from '../../../utils/crypto.js';
 import { logger } from '../../../utils/logger.js';
 import { WhatsappLinkRepository } from '../whatsapp-link.repository.js';
@@ -26,7 +26,7 @@ function generateCode() {
  * Starting a link only ever (a) requires the requester to already be an
  * authenticated Canares user, and (b) requires them to prove control of the
  * claimed WhatsApp number by replying to a code sent to that number FROM
- * Meta's API — never the reverse. See confirmLinkByCode.
+ * this deployment's WhatsApp number — never the reverse. See confirmLinkByCode.
  */
 /**
  * One-time-per-boot self-heal for documents written before the sparse-index
@@ -62,7 +62,8 @@ export const whatsappLinkService = {
 
   /**
    * Starts (or restarts) linking a WhatsApp number to the calling user.
-   * Sends a 6-digit code to that number over WhatsApp; the user proves they
+   * Sends a 6-digit code to that number over WhatsApp (from the Twilio number
+   * when one is configured, else Meta's); the user proves they
    * read it there by replying with it (confirmLinkByCode), not by typing it
    * back into the app — typing it in-app would only prove they received
    * their own message, not that the number is reachable in both directions.
@@ -101,7 +102,10 @@ export const whatsappLinkService = {
           ...update,
         });
 
-    await whatsappAdapter.sendText(
+    // Free-form text only arrives inside WhatsApp's 24-hour window, so with
+    // Twilio the user has to have messaged that number recently.
+    const adapter = getWhatsappAdapter(getWhatsappAdapter('twilio').isConfigured() ? 'twilio' : 'meta');
+    await adapter.sendText(
       phone,
       `Your Canares AI linking code is ${code}. Reply with just this code, from this WhatsApp number, within 15 minutes to connect your account. If you did not request this, ignore it.`
     );
