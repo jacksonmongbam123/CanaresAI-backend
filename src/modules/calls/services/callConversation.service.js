@@ -266,9 +266,14 @@ export const callConversationService = {
         ? faqs.map((f) => `Q: ${f.question}\nA: ${f.answer}`).join('\n\n')
         : 'No knowledge base entries have been configured. You can only take a message.';
 
+    // On a callback the assistant dialled out, so the person on the line is
+    // the receiver, and they are owed an explanation rather than a greeting.
+    const isCallback = call.purpose === 'missed_call_callback';
     const prompt = [
       `Knowledge base:\n${knowledge}`,
-      `Caller's number as dialled: ${call.callerNumber}`,
+      isCallback
+        ? `Context: you placed this call to ${call.receiverNumber} to return a call from them that went unanswered a few minutes ago. Treat them as the caller: find out why they rang and take a message.`
+        : `Caller's number as dialled: ${call.callerNumber}`,
       `Conversation so far:\n${flatten(transcript.turns ?? [])}`,
       'Give the next thing to say.',
     ].join('\n\n');

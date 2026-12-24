@@ -27,9 +27,12 @@ const callSchema = new Schema(
     // 'appointment_booking' is a call the agent placed to a clinic/business to book a
     // slot (see modules/appointments) — the same webhooks hand it to
     // appointmentConversation.service.js, which has a goal of its own.
+    // 'missed_call_callback' is the assistant ringing back someone whose call to the
+    // user's own SIM was declined or went unanswered (see modules/personal-calls). It
+    // runs the general conversation, but opens by saying whose call it is returning.
     purpose: {
       type: String,
-      enum: ['assistant', 'reminder_escalation', 'appointment_booking'],
+      enum: ['assistant', 'reminder_escalation', 'appointment_booking', 'missed_call_callback'],
       default: 'assistant',
     },
     metadata: { type: Schema.Types.Mixed, default: {} },

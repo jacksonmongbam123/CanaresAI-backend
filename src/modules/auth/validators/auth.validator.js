@@ -48,6 +48,16 @@ export const phoneOtpVerifySchema = z.object({
   name: z.string().min(1).max(100).optional(),
 });
 
+// A signed-in account confirming its own mobile number (POST /auth/phone/link/*).
+export const phoneLinkStartSchema = z.object({
+  phoneNumber: z.string().min(8).max(20),
+});
+
+export const phoneLinkVerifySchema = z.object({
+  phoneNumber: z.string().min(8).max(20),
+  code: z.string().min(4).max(10),
+});
+
 // A Google ID token (JWT) is comfortably over 100 characters in practice;
 // this floor is just to reject obviously-wrong input before it reaches
 // Google's tokeninfo endpoint.

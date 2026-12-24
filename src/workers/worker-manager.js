@@ -2,6 +2,7 @@ import { Worker } from 'bullmq';
 import { env } from '../../config/env.js';
 import { getRedisConnection, isRedisReady } from '../../config/redis.js';
 import { QUEUES } from '../constants/events.js';
+import { personalCallsService } from '../modules/personal-calls/services/personalCalls.service.js';
 import { remindersService } from '../modules/reminders/services/reminders.service.js';
 import { registerInProcessHandler } from '../queues/producers/job.producer.js';
 import { recoverStaleAgentRuns } from '../services/agent/recovery.js';
@@ -17,6 +18,7 @@ import { checkUpcomingEventReminders } from './event-reminder.worker.js';
 import { checkMorningBriefings, MORNING_BRIEFING_POLL_MS } from './morning-briefing.worker.js';
 import { processReminderJob } from './reminder.worker.js';
 import { processReminderEscalationJob } from './reminder-escalation.worker.js';
+import { processPersonalCallbackJob } from './personal-callback.worker.js';
 import { processWhatsappOutboundJob } from './whatsapp-outbound.worker.js';
 
 const activeWorkers = [];
@@ -31,6 +33,7 @@ const WORKER_REGISTRY = [
   { queue: QUEUES.OCR, concurrency: 4, handler: processOcrJob },
   { queue: QUEUES.REMINDER, concurrency: 6, handler: processReminderJob },
   { queue: QUEUES.REMINDER_ESCALATION, concurrency: 4, handler: processReminderEscalationJob },
+  { queue: QUEUES.PERSONAL_CALLBACK, concurrency: 4, handler: processPersonalCallbackJob },
   { queue: QUEUES.NOTIFICATION, concurrency: 8, handler: processNotificationJob },
   { queue: QUEUES.CALENDAR_SYNC, concurrency: 3, handler: processCalendarSyncJob },
   { queue: QUEUES.AGENT, concurrency: env.AGENT_MAX_CONCURRENT_RUNS, handler: processAgentJob },
@@ -78,6 +81,12 @@ export async function startWorkers() {
   const rebuilt = await remindersService.rebuildScheduledJobsFromDb();
   if (rebuilt > 0) {
     logger.info('Rebuilt scheduled reminder jobs from database', { count: rebuilt });
+  }
+
+  // Same for callbacks still waiting out their delay after a missed call.
+  const rearmed = await personalCallsService.rebuildScheduledCallbacks();
+  if (rearmed > 0) {
+    logger.info('Re-armed pending missed-call callbacks from database', { count: rearmed });
   }
 
   if (env.AGENT_ENABLED) {

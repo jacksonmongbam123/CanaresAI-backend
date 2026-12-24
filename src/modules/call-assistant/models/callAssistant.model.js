@@ -26,6 +26,19 @@ const callSettingsSchema = new Schema(
       type: [String],
       default: ['check_calendar_availability', 'take_message', 'create_reminder'],
     },
+    // "Cover my own number" (modules/personal-calls): what the assistant does
+    // about calls on the user's own SIM that they decline or do not answer.
+    // Off until the user turns it on — it places calls to other people on
+    // their behalf — and only changed through PUT /personal-calls/settings,
+    // which also insists on a confirmed mobile number first.
+    personalCallBackupEnabled: { type: Boolean, default: false },
+    // Not answered: the assistant rings the caller back after this delay.
+    missedCallbackEnabled: { type: Boolean, default: true },
+    missedCallbackDelaySeconds: { type: Number, default: 120, min: 30, max: 900 },
+    // Declined: if the carrier did not divert the call to the assistant's
+    // number (see the service for how that is told apart), ring back at once.
+    declinedCallbackEnabled: { type: Boolean, default: true },
+    callbackAudience: { type: String, enum: ['everyone', 'contacts_only'], default: 'everyone' },
     // Twilio subaccount this user's number lives under, provisioned by
     // subaccountProvisioning.service.js when CanaresAI is resold to a
     // separate customer business. Absent for anyone still sharing the

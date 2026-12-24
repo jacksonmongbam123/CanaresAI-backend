@@ -8,6 +8,7 @@ import { sendMail, sendTestMail } from '../../../services/email/mailer.js';
 import { twilioRestAdapter } from '../../../services/telephony/twilioRest.adapter.js';
 import { generateRandomToken, hashPassword, sha256, verifyPassword } from '../../../utils/crypto.js';
 import { logger } from '../../../utils/logger.js';
+import { normalizePhoneNumber } from '../../../utils/phone.js';
 import {
   signAccessToken,
   signRefreshToken,
@@ -71,6 +72,20 @@ export async function repairNullUserPhones() {
     logger.info('Removed an explicit null phoneNumber from user accounts', { count });
   }
   return count;
+}
+
+function phoneNumberTakenError() {
+  return new AppError(
+    409,
+    ERROR_CODES.CONFLICT,
+    'This mobile number already belongs to another account. Sign in with that number instead, or use a different one.'
+  );
+}
+
+/** A number can be on one account only (the User model's unique index). */
+async function assertPhoneNumberFree(normalized, userId) {
+  const owner = await UserRepository.findOne({ phoneNumber: normalized });
+  if (owner && String(owner._id) !== String(userId)) throw phoneNumberTakenError();
 }
 
 function syntheticEmailForPhone(phoneNumber) {
@@ -535,6 +550,106 @@ export const authService = {
     });
 
     return { user: sanitizeUser(user), isNewUser, ...tokens };
+  },
+
+  /**
+   * Starts confirming a mobile number for an account that is ALREADY signed
+   * in (by email or Google) — unlike requestPhoneOtp above, which is how a
+   * person signs in with a number in the first place. The backend needs a
+   * confirmed number on the account before it will act on that phone's
+   * missed/declined calls (see modules/personal-calls).
+   *
+   * Same delivery as phone sign-in: Twilio Verify when configured, otherwise
+   * a code written to the server log. A dev-mode code is stored with purpose
+   * 'phone_link' and this user's id, so it can never be replayed as a login.
+   */
+  async requestPhoneLink(userId, phoneNumber) {
+    const normalized = normalizePhoneNumber(phoneNumber);
+    if (!normalized) {
+      throw new AppError(
+        400,
+        ERROR_CODES.VALIDATION_ERROR,
+        'Enter a valid mobile number with its country code, e.g. +919876543210.'
+      );
+    }
+    const user = await UserRepository.findById(userId);
+    if (!user) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'User not found');
+
+    if (user.phoneNumber === normalized && user.phoneVerified) {
+      return { status: 'approved', devMode: false, alreadyVerified: true, phoneNumber: normalized };
+    }
+    await assertPhoneNumberFree(normalized, userId);
+
+    if (env.HAS_TWILIO_VERIFY) {
+      const result = await twilioRestAdapter.startVerification({ to: normalized, channel: 'sms' });
+      return { status: result.status, devMode: false, alreadyVerified: false, phoneNumber: normalized };
+    }
+
+    const otpCode = String(crypto.randomInt(100000, 999999));
+    await OtpVerificationRepository.create({
+      userId,
+      email: null,
+      phoneNumber: normalized,
+      purpose: 'phone_link',
+      codeHash: sha256(otpCode),
+      consumedAt: null,
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+    });
+    // Same convention as requestPhoneOtp: meant to be read from the log.
+    logger.warn(`[dev-otp] Twilio Verify not configured — phone link code for ${normalized} is ${otpCode} (valid 10 min)`);
+    return { status: 'pending', devMode: true, alreadyVerified: false, phoneNumber: normalized };
+  },
+
+  /** Checks the code and, only then, puts the number on the account. */
+  async confirmPhoneLink(userId, phoneNumber, code, meta = {}) {
+    const normalized = normalizePhoneNumber(phoneNumber);
+    if (!normalized) {
+      throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Enter a valid mobile number with its country code.');
+    }
+    const user = await UserRepository.findById(userId);
+    if (!user) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'User not found');
+
+    let valid = false;
+    if (env.HAS_TWILIO_VERIFY) {
+      const result = await twilioRestAdapter.checkVerification({ to: normalized, code });
+      valid = result.valid;
+    } else {
+      const record = await OtpVerificationRepository.findOne({
+        userId,
+        phoneNumber: normalized,
+        purpose: 'phone_link',
+        codeHash: sha256(code),
+        consumedAt: null,
+      });
+      valid = Boolean(record && new Date(record.expiresAt).getTime() > Date.now());
+      if (valid) {
+        await OtpVerificationRepository.updateOne({ _id: record._id }, { consumedAt: new Date().toISOString() });
+      }
+    }
+    if (!valid) {
+      throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Invalid or expired code');
+    }
+
+    // Checked again: someone else may have claimed the number while the code was out.
+    await assertPhoneNumberFree(normalized, userId);
+    let updated;
+    try {
+      updated = await UserRepository.updateOne({ _id: user._id }, { phoneNumber: normalized, phoneVerified: true });
+    } catch (err) {
+      if (err?.code === 11000) throw phoneNumberTakenError();
+      throw err;
+    }
+
+    await auditService.record({
+      actorUserId: String(user._id),
+      action: 'auth.phone_linked',
+      targetType: 'user',
+      targetId: String(user._id),
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+    });
+
+    return { verified: true, user: sanitizeUser(updated || { ...user, phoneNumber: normalized, phoneVerified: true }) };
   },
 
   /** Verifies a Google ID token and signs the person in, creating their

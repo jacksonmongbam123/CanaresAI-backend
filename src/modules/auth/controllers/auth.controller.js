@@ -112,6 +112,26 @@ export const authController = {
     }
   },
 
+  async phoneLinkStart(req, res, next) {
+    try {
+      sendSuccess(res, await authService.requestPhoneLink(req.user.id, req.body.phoneNumber));
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async phoneLinkVerify(req, res, next) {
+    try {
+      const result = await authService.confirmPhoneLink(req.user.id, req.body.phoneNumber, req.body.code, {
+        ipAddress: req.ip,
+        requestId: req.requestId,
+      });
+      sendSuccess(res, result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async googleSignIn(req, res, next) {
     try {
       const result = await authService.googleSignIn(req.body.idToken, {

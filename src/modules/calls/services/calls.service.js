@@ -15,6 +15,8 @@ import { appointmentConversationService } from '../../appointments/services/appo
 import { appointmentsService } from '../../appointments/services/appointments.service.js';
 import { callConversationService } from './callConversation.service.js';
 import { decryptSensitiveText } from '../../../utils/crypto.js';
+import { phoneLookupCandidates } from '../../../utils/phone.js';
+import { UserRepository } from '../../auth/auth.repository.js';
 import {
   CallContactRepository,
   CallEventRepository,
@@ -62,6 +64,33 @@ export async function upsertCallTranscript(call, text, turns) {
     : await CallTranscriptRepository.create({ userId: call.userId, callId, ...fields });
   await CallRepository.updateOne({ _id: call._id }, { transcriptId: String(transcript._id) });
   return transcript;
+}
+
+/**
+ * Whose call this is, when it reached us because a carrier diverted it rather
+ * than because someone dialled the assistant's number: Twilio passes the SIM
+ * it was diverted from as ForwardedFrom. Only an account that has confirmed
+ * that mobile number AND switched "cover my own number" on is matched — the
+ * header alone is not proof of anything. Lets several accounts share one
+ * assistant number (env.TWILIO_PHONE_NUMBER) without each needing their own.
+ */
+async function findSettingsByForwardedFrom(forwardedFrom) {
+  for (const candidate of phoneLookupCandidates(forwardedFrom)) {
+    const user = await UserRepository.findOne({ phoneNumber: candidate });
+    if (!user?.phoneVerified || user.status !== 'active') continue;
+    const settings = await CallSettingsRepository.findOne({ userId: String(user._id) });
+    if (settings?.personalCallBackupEnabled) return settings;
+  }
+  return null;
+}
+
+/** What someone hears when the assistant rings them back about a call the user did not take. */
+function callbackGreeting(ownerName, kind) {
+  const name = String(ownerName || '').trim();
+  const whose = name ? `${name}'s` : 'the';
+  const who = name || 'They';
+  const why = kind === 'declined' ? 'could not take your call' : 'could not get to the phone';
+  return `Hello, this is ${whose} AI assistant, returning your call. ${who} ${why} just now. How can I help, or would you like to leave a message?`;
 }
 
 function webhookUrl(requestUrl, name) {
@@ -260,6 +289,68 @@ export const callsService = {
     return call;
   },
 
+  /**
+   * System-placed call returning one the user declined or did not answer on
+   * their own SIM (see modules/personal-calls). Like a reminder-escalation
+   * call it is not gated behind the agent's approval flow: the user
+   * pre-authorized it by switching "cover my own number" on, and
+   * personalCalls.service.js#decideCallback has already applied every limit.
+   * Tagged purpose 'missed_call_callback' so the incoming webhook opens by
+   * saying whose call is being returned; the conversation after that is the
+   * ordinary call assistant.
+   */
+  async placePersonalCallback(userId, { phoneNumber, kind, eventId }) {
+    if (!twilioRestAdapter.isConfigured()) {
+      throw new AppError(
+        503,
+        ERROR_CODES.SERVICE_UNAVAILABLE,
+        'Twilio is not configured. Set TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN.'
+      );
+    }
+    if (!phoneNumber) {
+      throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'phoneNumber is required');
+    }
+
+    const settings = await CallSettingsRepository.findOne({ userId });
+    const from = settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER;
+    if (!from) {
+      throw new AppError(
+        400,
+        ERROR_CODES.VALIDATION_ERROR,
+        'No outbound number configured. Set an assigned phone number in Call Settings or TWILIO_PHONE_NUMBER.'
+      );
+    }
+
+    const placed = await twilioRestAdapter.createCall({
+      to: phoneNumber,
+      from,
+      url: webhookUrl(env.APP_URL, 'incoming'),
+      statusCallback: webhookUrl(env.APP_URL, 'status'),
+    });
+
+    const call = await CallRepository.create({
+      userId,
+      provider: 'twilio',
+      providerCallId: placed.sid,
+      callerNumber: from,
+      receiverNumber: phoneNumber,
+      direction: 'outbound',
+      status: 'ringing',
+      durationSeconds: 0,
+      recordingStorageKey: null,
+      transcriptId: null,
+      summary: null,
+      callerIntent: null,
+      startedAt: new Date().toISOString(),
+      endedAt: null,
+      purpose: 'missed_call_callback',
+      metadata: { kind, personalCallEventId: String(eventId) },
+    });
+
+    emitToUser(userId, SOCKET_EVENTS.CALL_INCOMING, call);
+    return call;
+  },
+
   async simulateInboundCall(userId, input, requestId) {
     const providerCallId = `sim_${crypto.randomUUID()}`;
     const startedAt = new Date(Date.now() - input.durationSeconds * 1000);
@@ -410,6 +501,21 @@ export const callsService = {
       }
 
       const settings = await CallSettingsRepository.findOne({ userId: outboundCall.userId });
+
+      // Returning a call the user did not take: say so first, instead of the
+      // "how can I help" an inbound caller gets — this person did not ring us.
+      if (outboundCall.purpose === 'missed_call_callback') {
+        const owner = await UserRepository.findById(String(outboundCall.userId));
+        const opening = { greetingMessage: callbackGreeting(owner?.name, outboundCall.metadata?.kind) };
+        return {
+          deduplicated: false,
+          twiml:
+            settings?.voiceEngine === 'relay'
+              ? callConversationService.buildOpeningRelayTwiml(opening)
+              : callConversationService.buildOpeningTwiml(opening, params.url),
+        };
+      }
+
       const greeting = settings?.greetingMessage || 'Hello, this is an automated call.';
       return {
         deduplicated: false,
@@ -422,7 +528,10 @@ export const callsService = {
 
     const calledNumber = String(params.payload.To || '');
     const callerNumber = String(params.payload.From || 'unknown');
-    const matchedSettings = await CallSettingsRepository.findOne({ assignedPhoneNumber: calledNumber });
+    const forwardedFrom = String(params.payload.ForwardedFrom || '').trim() || null;
+    const matchedSettings =
+      (await CallSettingsRepository.findOne({ assignedPhoneNumber: calledNumber })) ||
+      (forwardedFrom ? await findSettingsByForwardedFrom(forwardedFrom) : null);
 
     if (!matchedSettings) {
       return {
@@ -470,6 +579,9 @@ export const callsService = {
       callerIntent: null,
       startedAt: new Date().toISOString(),
       endedAt: null,
+      // Set when the carrier diverted this call from the user's own SIM
+      // (they declined it, or it rang out) rather than it being dialled directly.
+      metadata: forwardedFrom ? { forwardedFrom } : {},
     });
 
     emitToUser(matchedSettings.userId, SOCKET_EVENTS.CALL_INCOMING, call);
@@ -603,6 +715,17 @@ export const callsService = {
           { callId: String(call._id), userId: call.userId, analysisVersion: 1 },
           { jobId: `call-analysis-${String(call._id)}-v1` }
         );
+      } else if (mappedStatus === 'failed' && call.purpose === 'missed_call_callback') {
+        // The wording below is for someone ringing the user; this is the
+        // assistant ringing someone else back and not getting through.
+        await notificationService.dispatch({
+          userId: call.userId,
+          type: 'call',
+          title: `Callback not answered (${call.receiverNumber})`,
+          body: `Your assistant rang ${call.receiverNumber} back but could not reach them (${rawStatus}).`,
+          idempotencyKey: `call-status:${callSid}:${rawStatus}`,
+          metadata: { callId: String(call._id) },
+        });
       } else if (mappedStatus === 'failed' && call.purpose !== 'appointment_booking') {
         // Nothing downstream of this status previously told the user
         // anything — a caller going unanswered or Twilio reporting a real

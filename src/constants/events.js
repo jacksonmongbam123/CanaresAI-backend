@@ -5,6 +5,7 @@ export const QUEUES = {
   OCR: 'ocr-queue',
   REMINDER: 'reminder-queue',
   REMINDER_ESCALATION: 'reminder-escalation-queue',
+  PERSONAL_CALLBACK: 'personal-callback-queue',
   NOTIFICATION: 'notification-queue',
   CALENDAR_SYNC: 'calendar-sync-queue',
   AGENT: 'agent-queue',

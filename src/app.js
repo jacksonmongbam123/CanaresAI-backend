@@ -24,6 +24,7 @@ import documentsRoutes from './modules/documents/documents.routes.js';
 import notificationsRoutes from './modules/notifications/notifications.routes.js';
 import ocrRoutes from './modules/ocr/ocr.routes.js';
 import notesRoutes from './modules/notes/notes.routes.js';
+import personalCallsRoutes from './modules/personal-calls/personalCalls.routes.js';
 import remindersRoutes from './modules/reminders/reminders.routes.js';
 import tasksRoutes from './modules/tasks/tasks.routes.js';
 import razorpayWebhookRoutes from './modules/subscriptions/razorpayWebhook.routes.js';
@@ -118,6 +119,7 @@ export function createBackendApp() {
   app.use('/api/v1/call-settings', callAssistantRoutes);
   app.use('/api/v1/webhooks/telephony', telephonyWebhookRoutes);
   app.use('/api/v1/appointments', appointmentsRoutes);
+  app.use('/api/v1/personal-calls', personalCallsRoutes);
   app.use('/api/v1/webhooks/sms', smsWebhookRoutes);
   app.use('/api/v1/sms', smsRoutes);
   app.use('/api/v1/verify', verifyRoutes);

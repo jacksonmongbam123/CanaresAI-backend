@@ -7,6 +7,8 @@ import {
   forgotPasswordSchema,
   googleSignInSchema,
   loginSchema,
+  phoneLinkStartSchema,
+  phoneLinkVerifySchema,
   phoneOtpStartSchema,
   phoneOtpVerifySchema,
   refreshSchema,
@@ -31,6 +33,22 @@ router.post(
 );
 router.post('/phone/start', authRateLimiter, validate({ body: phoneOtpStartSchema }), authController.phoneOtpStart);
 router.post('/phone/verify', authRateLimiter, validate({ body: phoneOtpVerifySchema }), authController.phoneOtpVerify);
+// A signed-in account (email or Google) confirming its own mobile number —
+// required before the phone's missed/declined calls are acted on.
+router.post(
+  '/phone/link/start',
+  authenticate,
+  authRateLimiter,
+  validate({ body: phoneLinkStartSchema }),
+  authController.phoneLinkStart
+);
+router.post(
+  '/phone/link/verify',
+  authenticate,
+  authRateLimiter,
+  validate({ body: phoneLinkVerifySchema }),
+  authController.phoneLinkVerify
+);
 router.post('/google', authRateLimiter, validate({ body: googleSignInSchema }), authController.googleSignIn);
 router.post('/forgot-password', authRateLimiter, validate({ body: forgotPasswordSchema }), authController.forgotPassword);
 router.post('/reset-password', authRateLimiter, validate({ body: resetPasswordSchema }), authController.resetPassword);

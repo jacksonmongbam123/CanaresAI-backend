@@ -64,7 +64,13 @@ const otpVerificationSchema = new Schema(
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: false, default: null, index: true },
     email: { type: String, required: false, default: null, lowercase: true, trim: true },
     phoneNumber: { type: String, required: false, default: null, trim: true, index: true },
-    purpose: { type: String, enum: ['email_verification', 'phone_login'], default: 'email_verification' },
+    // 'phone_link' is a signed-in account adding/confirming its own mobile number
+    // (see authService.requestPhoneLink) — never accepted as a sign-in code.
+    purpose: {
+      type: String,
+      enum: ['email_verification', 'phone_login', 'phone_link'],
+      default: 'email_verification',
+    },
     codeHash: { type: String, required: true },
     consumedAt: { type: Date, default: null },
     expiresAt: { type: Date, required: true },
