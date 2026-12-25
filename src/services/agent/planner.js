@@ -43,10 +43,11 @@ const planSchema = {
  * the same fail-open approach already used elsewhere in this codebase for
  * non-critical structured calls.
  */
-export async function planGoal(goal, { userId, requestId, runId } = {}) {
+export async function planGoal(goal, { userId, requestId, runId, earlier } = {}) {
   try {
     const res = await aiGateway.generateStructuredOutput(
       planSchema,
+      (earlier ? 'Earlier in this conversation:\n' + earlier + '\nPlan for the task being discussed.\n' : '') +
       `User request: "${goal}"\n\nDecide whether this plausibly needs multiple tool calls, and if so, sketch a short ordered plan.`,
       { userId, requestId, operation: 'agent.plan', thinkingLevel: 'LOW' }
     );

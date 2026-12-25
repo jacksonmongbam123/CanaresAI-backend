@@ -86,6 +86,12 @@ function isQuotaExhaustedError(err) {
 const RETRY_ATTEMPTS = 3;
 const RETRY_BASE_MS = 600;
 
+export function isAuthAiError(err) {
+  const status = err?.status ?? err?.code ?? err?.response?.status;
+  if (status === 401 || status === 403) return true;
+  return /api key not valid|api_key_invalid|unauthenticated|access_token_type_unsupported/i.test(String(err?.message ?? err ?? ''));
+}
+
 export function isRetryableAiError(err) {
   const status = err?.status ?? err?.code ?? err?.response?.status;
   if (status === 503 || status === 429 || status === 500) return true;
@@ -123,7 +129,7 @@ async function withRetry(operation, fn) {
     } catch (err) {
       lastErr = err;
 
-      if (isQuotaExhaustedError(err) && keysTried.size < apiKeys.length) {
+      if ((isQuotaExhaustedError(err) || isAuthAiError(err)) && keysTried.size < apiKeys.length) {
         rotateKey();
         keysTried.add(activeKeyIndex);
         logger.warn('Gemini key exhausted, switching to the next configured key', {

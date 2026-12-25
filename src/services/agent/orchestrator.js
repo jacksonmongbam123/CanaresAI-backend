@@ -366,7 +366,9 @@ export async function processRun(runId) {
 
   // Conditional planning — only on the very first invocation of a run.
   if (steps.length === 0) {
-    const plan = await planGoal(run.goal, { userId: String(run.userId), runId: String(run._id) });
+    const earlier = (await buildInitialContents(thread, run.goal)).slice(-5, -1)
+      .map((c) => c.role + ': ' + (c.parts || []).map((p) => p.text || '').join(' ').slice(0, 400)).join('\n');
+    const plan = await planGoal(run.goal, { earlier, userId: String(run.userId), runId: String(run._id) });
     run = (await AgentRunRepository.updateOne({ _id: runId }, { plan })) ?? run;
     const planStep = await AgentStepRepository.create({
       runId: String(run._id),

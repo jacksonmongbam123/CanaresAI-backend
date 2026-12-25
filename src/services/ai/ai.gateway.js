@@ -3,7 +3,7 @@ import { AppError, ERROR_CODES } from '../../constants/errors.js';
 import { UsageLogRepository } from '../../modules/subscriptions/subscriptions.repository.js';
 import { subscriptionsService } from '../../modules/subscriptions/services/subscriptions.service.js';
 import { logger } from '../../utils/logger.js';
-import { geminiAdapter, isRetryableAiError } from './gemini.adapter.js';
+import { geminiAdapter, isAuthAiError, isRetryableAiError } from './gemini.adapter.js';
 import { groqAdapter } from './groq.adapter.js';
 
 /**
@@ -91,7 +91,7 @@ async function withProviderFallback(operation, call) {
     } catch (err) {
       lastErr = err;
       const next = providers[i + 1];
-      if (!next || !isRetryableAiError(err)) throw err;
+      if (!next || !(isRetryableAiError(err) || isAuthAiError(err))) throw err;
       logger.warn('AI provider call failed, falling back to the other provider', {
         operation,
         provider: provider.name,
