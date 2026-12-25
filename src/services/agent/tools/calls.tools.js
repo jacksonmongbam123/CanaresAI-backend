@@ -27,9 +27,13 @@ export function registerCallsTools() {
         contactId: z.string().min(1).optional().describe('Id of a saved call contact to dial, from contacts.list, calls.list, or the contacts the user has configured.'),
         phoneNumber: z.string().min(5).max(32).optional().describe('Phone number to dial, with country code (e.g. +919876543210), if not calling a saved contact.'),
         message: z.string().trim().max(500).optional().describe('What to tell the callee, written as the sentence to speak to them, e.g. "Please call me back at 7 pm today."'),
+        delayMinutes: z.number().int().min(1).max(1440).optional().describe('Set when the user wants the call later, e.g. "call him after 2 minutes" is 2. Omit to dial now. For a clock time, work out the minutes from now.'),
       })
       .refine((d) => Boolean(d.contactId || d.phoneNumber), { message: 'contactId or phoneNumber is required' }),
     async handler(ctx, args) {
+      if (args.delayMinutes) {
+        return callsService.scheduleOutboundCall(ctx.userId, args);
+      }
       const call = await callsService.placeOutboundCall(ctx.userId, {
         contactId: args.contactId,
         phoneNumber: args.phoneNumber,
@@ -42,7 +46,9 @@ export function registerCallsTools() {
       };
     },
     summarize(result) {
-      return `Placed a call to ${result.receiverNumber}.`;
+      return result.scheduledFor
+        ? `Scheduled a call to ${result.receiverNumber} for ${result.scheduledFor}. It has not been dialled yet.`
+        : `Placed a call to ${result.receiverNumber}.`;
     },
   });
 

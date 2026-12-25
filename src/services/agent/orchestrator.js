@@ -22,6 +22,8 @@ import { findDuplicateStep } from './dedup.js';
 import { specialistForTool } from './specialists.js';
 import { withTimeout } from '../../utils/async.js';
 
+const MODEL_TURN_TIMEOUT_MS = 55_000;
+
 const MAX_GROUNDING_CORRECTIONS = 1;
 // A single tool call (direct or via delegate.*) is never allowed to run longer than
 // this, even when the run's overall time budget has plenty left — without this a slow
@@ -394,6 +396,8 @@ export async function processRun(runId) {
 
   const deadlineAt = run.startedAt ? new Date(run.startedAt).getTime() + env.AGENT_RUN_TIMEOUT_MS : Date.now() + env.AGENT_RUN_TIMEOUT_MS;
 
+  let timeoutRetries = 0;
+
   for (;;) {
     if (Date.now() > deadlineAt) {
       await finalizeRun(run, { status: 'failed', terminationReason: 'timeout', error: 'The run exceeded its time budget.', tokensUsed });
@@ -430,10 +434,17 @@ export async function processRun(runId) {
     try {
       turn = await aiGateway.generateWithTools(
         { contents, tools: getToolDeclarations(), systemInstruction: buildSystemInstruction({ plan: run.plan, timezone: userTimezone }) },
-        { userId: String(run.userId), runId: String(run._id), operation: 'agent.turn', timeoutMs: Math.min(remainingMs, 30_000) }
+        { userId: String(run.userId), runId: String(run._id), operation: 'agent.turn', timeoutMs: Math.min(remainingMs, MODEL_TURN_TIMEOUT_MS) }
       );
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err);
+      // A slow reply is usually a one-off. Nothing has been executed yet in this turn,
+      // so asking again is safe.
+      if (/timed out/i.test(errorMessage) && timeoutRetries < 1 && deadlineAt - Date.now() > 5000) {
+        timeoutRetries += 1;
+        logger.warn('Model turn timed out, asking again', { runId: String(run._id) });
+        continue;
+      }
       // This used to only be stored on the AgentRun document (readable via
       // scripts/inspect-last-run.js or the Task history screen) and never
       // printed to the process logs — invisible to anyone without shell

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import crypto from 'node:crypto';
 import { env } from '../../../../config/env.js';
 import { AppError, ERROR_CODES } from '../../../constants/errors.js';
@@ -190,6 +191,31 @@ export const callsService = {
    * routes to the opening greeting instead of inbound contact-routing rules
    * (see handleIncomingWebhook).
    */
+  /**
+   * Queues a call for later. The contact is resolved now, so a wrong name fails in front
+   * of the user instead of silently when the timer fires. Dialled once only (attempts: 1).
+   */
+  async scheduleOutboundCall(userId, { contactId, phoneNumber, message, delayMinutes }) {
+    let to = phoneNumber;
+    if (contactId) {
+      const contact = await CallContactRepository.findOne({ _id: contactId, userId });
+      if (!contact) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Contact not found');
+      to = contact.phoneNumber;
+    }
+    if (!to) {
+      throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'contactId or phoneNumber is required');
+    }
+    to = toDialablePhoneNumber(to);
+    const delayMs = delayMinutes * 60_000;
+    await enqueueJob(
+      QUEUES.SCHEDULED_CALL,
+      'place-call',
+      { userId: String(userId), phoneNumber: to, message },
+      { delayMs, attempts: 1, jobId: `call_${userId}_${randomUUID()}` }
+    );
+    return { receiverNumber: to, status: 'scheduled', scheduledFor: new Date(Date.now() + delayMs).toISOString() };
+  },
+
   async placeOutboundCall(userId, { contactId, phoneNumber, message }) {
     if (!twilioRestAdapter.isConfigured()) {
       throw new AppError(

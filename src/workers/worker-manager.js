@@ -17,6 +17,7 @@ import { processOcrJob } from './ocr.worker.js';
 import { checkUpcomingEventReminders } from './event-reminder.worker.js';
 import { checkMorningBriefings, MORNING_BRIEFING_POLL_MS } from './morning-briefing.worker.js';
 import { processReminderJob } from './reminder.worker.js';
+import { processScheduledCallJob } from './scheduled-call.worker.js';
 import { processReminderEscalationJob } from './reminder-escalation.worker.js';
 import { processPersonalCallbackJob } from './personal-callback.worker.js';
 import { processWhatsappOutboundJob } from './whatsapp-outbound.worker.js';
@@ -38,6 +39,7 @@ const WORKER_REGISTRY = [
   { queue: QUEUES.CALENDAR_SYNC, concurrency: 3, handler: processCalendarSyncJob },
   { queue: QUEUES.AGENT, concurrency: env.AGENT_MAX_CONCURRENT_RUNS, handler: processAgentJob },
   { queue: QUEUES.WHATSAPP_OUTBOUND, concurrency: 4, handler: processWhatsappOutboundJob },
+  { queue: QUEUES.SCHEDULED_CALL, concurrency: 4, handler: processScheduledCallJob },
 ];
 
 export async function startWorkers() {

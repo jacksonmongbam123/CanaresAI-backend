@@ -10,6 +10,7 @@ export const QUEUES = {
   CALENDAR_SYNC: 'calendar-sync-queue',
   AGENT: 'agent-queue',
   WHATSAPP_OUTBOUND: 'whatsapp-outbound-queue',
+  SCHEDULED_CALL: 'scheduled-call-queue',
 };
 
 export const SOCKET_EVENTS = {
