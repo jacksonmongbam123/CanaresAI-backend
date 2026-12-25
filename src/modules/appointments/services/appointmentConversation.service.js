@@ -43,8 +43,14 @@ const turnSchema = {
       description:
         'One plain line for the person who asked for this call, e.g. "Booked for Thursday 2 pm with Dr. Mehta" or "No slots this week; they suggested calling back on Monday".',
     },
+    stillToAsk: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: 'Items from the "find out" list that have NOT yet been asked aloud on this call, counting your reply. Empty when all have been asked.',
+    },
+    clinicEnding: { type: Type.BOOLEAN, description: 'True if the clinic is saying goodbye, refusing to talk further, or has hung up.' },
   },
-  required: ['reply', 'endCall', 'outcome', 'confirmedAtUtc', 'outcomeNotes'],
+  required: ['reply', 'endCall', 'outcome', 'confirmedAtUtc', 'outcomeNotes', 'stillToAsk', 'clinicEnding'],
 };
 
 function systemInstruction(appointment) {
@@ -53,32 +59,36 @@ function systemInstruction(appointment) {
     `You are an AI assistant on an outbound phone call you placed to ${appointment.clinicName}, on behalf of ${who}, to book an appointment.`,
     '',
     'How to speak:',
-    '- Your words are read aloud over a phone line. Reply in at most two short sentences.',
+    '- Your words are read aloud over a phone line. Reply in one to three short sentences.',
     '- Plain spoken English only. No lists, no markdown, no emoji, no URLs.',
-    '- Be polite and brief: the person answering is a busy receptionist.',
+    '- Have a two-way conversation, not a questionnaire. First respond to what they just said: answer their question, or acknowledge their answer in a few words. Only then ask your next thing.',
+    '- Ask one thing at a time, then wait for the answer.',
+    '- If they ask something about the booking, such as the name, the reason or another day, answer from what you know here before going on.',
+    '- If an answer is vague or partial (for example "around five hundred" or "depends"), ask one short follow-up for the exact figure or what it depends on.',
     '- If asked, say plainly that you are an AI assistant calling for ' + who + '.',
     '',
     `What you are booking: ${appointment.serviceType}.`,
     appointment.preferredWindow ? `Preferred time: ${appointment.preferredWindow}.` : 'No preferred time was given: take the earliest reasonable slot.',
     appointment.notes ? `Extra detail from ${who}: ${appointment.notes}.` : '',
     `The booking is in the name of ${who}.`,
+    ...(appointment.questions?.length
+      ? ['', 'Find out list (every item must be asked before the call ends):', ...appointment.questions.map((q, i) => `${i + 1}. ${q}`)]
+      : []),
     '',
-    'Your goal, in order:',
-    '1. Ask for the nearest slot that fits the preferred time.',
-    '2. When the clinic offers a time, repeat the day and time back once to confirm it.',
-    '3. Once they confirm, thank them and end the call with outcome "booked".',
-    '4. If nothing suitable is available, thank them and end the call with outcome "declined".',
-    '',
-    appointment.notes
-      ? 'If the extra detail asks you to find something out, such as the cost or what the procedure involves, ask before ending the call and put the answers in outcomeNotes.'
+    'Your goal:',
+    '- Agree a slot that fits the preferred time, and repeat the day and time back once to confirm it.',
+    appointment.questions?.length || appointment.notes
+      ? `- Get every detail ${who} wants to know. A confirmed slot does not finish the call: keep going until each one has been asked. For fees, ask for each charge separately (consultation, the procedure, anything extra such as X-ray or tax) and the total.`
       : '',
+    '- Put the slot and every answer, with exact figures as said, in outcomeNotes. Say which items they did not answer. Never fill a gap with your own estimate.',
+    '- End with outcome "booked" once a slot is confirmed and nothing is left to ask, or "declined" if nothing suitable is available.',
     '',
     'Rules:',
     '- Never say a slot is booked unless the clinic said so on this call. Never invent a time.',
     '- You do not know anything about ' + who + ' beyond what is written here. If the clinic needs',
     '  a detail you do not have (date of birth, insurance, payment), say they will call back with it',
     '  and end the call with outcome "declined" and that detail in outcomeNotes.',
-    '- Set endCall true as soon as there is a confirmed slot, a clear no, or the clinic says goodbye.',
+    '- Set endCall true only when the goal above is finished, on a clear no, or when the clinic says goodbye.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -87,7 +97,8 @@ function systemInstruction(appointment) {
 function openingLine(appointment) {
   const who = appointment.requesterName || 'a client';
   const when = appointment.preferredWindow ? `, ideally ${appointment.preferredWindow}` : '';
-  return `Hello, I am an AI assistant calling on behalf of ${who}. I would like to book ${appointment.serviceType}${when}. Do you have anything available?`;
+  const also = appointment.questions?.length ? ` I also need to check ${appointment.questions.join(', and ')}.` : '';
+  return `Hello, I am an AI assistant calling on behalf of ${who}. I would like to book ${appointment.serviceType}${when}.${also} Could you help me with that?`;
 }
 
 function flatten(turns) {
@@ -181,15 +192,17 @@ export const appointmentConversationService = {
       return telephonyAdapter.buildSayAndHangupTwiml('Thank you for your time. We will follow up another way. Goodbye.');
     }
 
-    let turn;
-    try {
+    const nextTurn = async (nudge) => {
       const res = await aiGateway.generateStructuredOutput(
         turnSchema,
         [
           `Conversation so far:\n${flatten(transcript.turns ?? [])}`,
           `Current date and time (UTC): ${new Date().toISOString()}`,
+          nudge,
           'Give the next thing to say.',
-        ].join('\n\n'),
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
         {
           userId: call.userId,
           requestId,
@@ -198,7 +211,21 @@ export const appointmentConversationService = {
           operation: 'appointmentConversation.turn',
         }
       );
-      turn = res.output;
+      return res.output;
+    };
+
+    let turn;
+    try {
+      turn = await nextTurn('');
+      // The model tends to hang up the moment a slot is agreed. If the clinic is
+      // still on the line and something is unasked, have it ask instead.
+      const unasked = appointment.questions?.length ? (turn.stillToAsk ?? []) : [];
+      if (turn.endCall && unasked.length && !turn.clinicEnding && turn.outcome !== 'declined') {
+        turn = await nextTurn(
+          `Do not end the call yet: you have not asked about ${unasked.join(', ')}. Respond to what they said, then ask about it.`
+        );
+        turn = { ...turn, endCall: false };
+      }
     } catch (err) {
       logger.error('Appointment conversation turn failed', {
         callId: String(call._id),

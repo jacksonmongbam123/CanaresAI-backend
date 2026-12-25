@@ -47,6 +47,7 @@ export const appointmentsService = {
       serviceType: input.serviceType,
       notes: input.notes ?? null,
       preferredWindow: input.preferredWindow ?? null,
+      questions: input.questions ?? [],
       clinicName: input.clinicName,
       clinicAddress: input.clinicAddress ?? null,
       clinicPhoneNumber: input.clinicPhoneNumber,

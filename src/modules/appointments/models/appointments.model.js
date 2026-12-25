@@ -20,6 +20,7 @@ const appointmentSchema = new Schema(
     serviceType: { type: String, required: true, trim: true }, // e.g. "dentist checkup"
     notes: { type: String, default: null }, // any extra detail the user gave
     preferredWindow: { type: String, default: null }, // free text, e.g. "tomorrow morning" or "this week"
+    questions: { type: [String], default: [] }, // what the user wants to find out on the call
 
     // Who is being called. Resolved either from what the user gave directly, or
     // from a web.search the agent ran first — see appointments.tools.js.

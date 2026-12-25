@@ -84,6 +84,19 @@ describe('booking a slot by phone', () => {
     assert.ok(opening.text.includes('<Gather input="speech"'), 'then listens');
   });
 
+  it('does not hang up while something the user wants to know is unasked', async () => {
+    const { user, number } = await userWithNumber();
+    const appointment = (await book(user, { questions: ['the total fee breakup for teeth cleaning'] })).data.appointment;
+    const sid = await sidOf(user, appointment);
+    const opening = await h.twilio('incoming', { CallSid: sid, To: CLINIC, From: number });
+    assert.ok(opening.text.includes('fee breakup for teeth cleaning'), opening.text);
+
+    const turn = await h.twilio('gather', { CallSid: sid, SpeechResult: 'BOOKIT UNASKED Ten works, that is all.' });
+    assert.ok(turn.text.includes('<Gather'), 'stays on the line to ask');
+    const state = (await h.api('GET', `/appointments/${appointment._id}`, { token: user.token })).data.appointment;
+    assert.equal(state.status, 'calling');
+  });
+
   it('records a confirmed slot and tells the user', async () => {
     const { user, number } = await userWithNumber();
     const appointment = (await book(user)).data.appointment;

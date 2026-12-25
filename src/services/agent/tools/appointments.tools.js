@@ -40,6 +40,12 @@ export function registerAppointmentsTools() {
         .optional()
         .describe('When the user wants it, in their own words, e.g. "tomorrow morning". Null if they have no preference.'),
       notes: z.string().max(500).nullable().optional().describe('Anything else the user said that the clinic should know, including what they want to find out, e.g. "Ask the cost and what the checkup involves." Null if nothing.'),
+      questions: z
+        .array(z.string().min(2).max(160))
+        .max(6)
+        .nullable()
+        .optional()
+        .describe('Everything the user wants to find out on this call, each as a short phrase that completes "I need to check ...", e.g. "the total fee breakup for teeth cleaning". Always fill this when the user asks about fees, cost, process, duration or what to bring.'),
       clinicName: z.string().min(1).max(200).describe('Name of the clinic or business to call.'),
       clinicPhoneNumber: z
         .string()
