@@ -193,6 +193,29 @@ function withTimeout(promise, timeoutMs, onTimeoutMessage) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+// Gemini wants back the signature it put on each tool call. Remember them by call.
+const signatures = new Map();
+const callKey = (fc) => fc.name + JSON.stringify(fc.args ?? {});
+
+export function rememberSignature(part) {
+  if (!part.thoughtSignature) return;
+  signatures.set(callKey(part.functionCall), part.thoughtSignature);
+  if (signatures.size > 500) signatures.delete(signatures.keys().next().value);
+}
+
+/** Gemini accepts only 'user' and 'model' roles, and a signature on every replayed call. */
+export function toGeminiContents(contents = []) {
+  return contents.map((c) => ({
+    ...c,
+    role: c.role === 'function' ? 'user' : c.role,
+    parts: (c.parts || []).map((p) =>
+      p.functionCall
+        ? { ...p, thoughtSignature: p.thoughtSignature || signatures.get(callKey(p.functionCall)) || 'skip_thought_signature_validator' }
+        : p
+    ),
+  }));
+}
+
 export const geminiAdapter = {
   /**
    * Multi-turn, function-calling-capable call used only by the agent engine.
@@ -216,7 +239,7 @@ export const geminiAdapter = {
     try {
       const call = generateContentWithRetry({
         model,
-        contents,
+        contents: toGeminiContents(contents),
         config: {
           ...(systemInstruction ? { systemInstruction } : {}),
           ...(tools?.length ? { tools: [{ functionDeclarations: tools }] } : {}),
@@ -227,6 +250,7 @@ export const geminiAdapter = {
 
       const candidate = response.candidates?.[0];
       const parts = candidate?.content?.parts ?? [];
+      parts.filter((p) => p && p.functionCall).forEach(rememberSignature);
       const functionCalls = parts
         .filter((p) => p && p.functionCall)
         .map((p) => ({ name: p.functionCall.name, args: p.functionCall.args ?? {} }));
