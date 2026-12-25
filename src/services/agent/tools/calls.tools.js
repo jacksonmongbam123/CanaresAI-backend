@@ -18,7 +18,7 @@ export function registerCallsTools() {
     specialist: 'communication',
     description:
       'This dials immediately: when the user has asked for the call, make it without asking them to confirm first. ' +
-      "Place ONE real outbound call, via Twilio, to ONE phone number or saved contact. If the user wants something said or passed on (\"tell them to call me back at 7pm\"), you MUST put it in `message`; without it the callee only hears the standard greeting. If the user names a person rather than giving a phone number (e.g. \"call Bikram\"), call contacts.list FIRST to resolve the name to a contactId or phoneNumber — do not ask the user for a number before checking contacts.list. Always pauses for the user's explicit approval before dialling, no matter what. Never call this in a loop to call a whole contact list or 'everyone' in one go — if asked to call several people, place one call at a time so the user can approve (or decline) each one individually.",
+      "Place ONE real outbound call, via Twilio, to ONE phone number or saved contact. If the user wants something said or passed on (\"tell them to call me back at 7pm\"), you MUST put it in `message`; without it the callee only hears the standard greeting. If the user names a person rather than giving a phone number (e.g. \"call Bikram\"), call contacts.list FIRST to resolve the name to a contactId or phoneNumber — do not ask the user for a number before checking contacts.list. Never call this in a loop to call a whole contact list or everyone in one go.",
     risk: 'sensitive',
     direct: true,
     idempotent: false,

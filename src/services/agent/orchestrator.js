@@ -19,6 +19,7 @@ import { formatToolResultForModel } from './prompts.js';
 import { getTool, validateToolCall } from './registry.js';
 import { checkFinalAnswerGrounded, normalizeVerifyResult } from './verifier.js';
 import { findDuplicateStep } from './dedup.js';
+import { isUsersOwnRecipient } from './recipient.js';
 import { specialistForTool } from './specialists.js';
 import { withTimeout } from '../../utils/async.js';
 
@@ -589,7 +590,8 @@ export async function processRun(runId) {
         continue;
       }
 
-      const decision = requiresApproval({ risk: tool.risk, autonomy: run.autonomy, tainted, writeCountThisRun: writeCount, writeCap: DEFAULT_WRITE_CAP_PER_RUN, direct: tool.direct });
+      const knownRecipient = tainted && tool.direct && (await isUsersOwnRecipient(String(run.userId), run.goal, args));
+      const decision = requiresApproval({ risk: tool.risk, autonomy: run.autonomy, tainted, writeCountThisRun: writeCount, writeCap: DEFAULT_WRITE_CAP_PER_RUN, direct: tool.direct, knownRecipient });
 
       if (decision.approval) {
         const argsHash = argsHashForDedup;

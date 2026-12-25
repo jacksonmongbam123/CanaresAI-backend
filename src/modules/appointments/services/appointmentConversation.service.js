@@ -69,6 +69,10 @@ function systemInstruction(appointment) {
     '3. Once they confirm, thank them and end the call with outcome "booked".',
     '4. If nothing suitable is available, thank them and end the call with outcome "declined".',
     '',
+    appointment.notes
+      ? 'If the extra detail asks you to find something out, such as the cost or what the procedure involves, ask before ending the call and put the answers in outcomeNotes.'
+      : '',
+    '',
     'Rules:',
     '- Never say a slot is booked unless the clinic said so on this call. Never invent a time.',
     '- You do not know anything about ' + who + ' beyond what is written here. If the clinic needs',

@@ -39,7 +39,7 @@ export function registerAppointmentsTools() {
         .nullable()
         .optional()
         .describe('When the user wants it, in their own words, e.g. "tomorrow morning". Null if they have no preference.'),
-      notes: z.string().max(500).nullable().optional().describe('Anything else the user said that the clinic should know. Null if nothing.'),
+      notes: z.string().max(500).nullable().optional().describe('Anything else the user said that the clinic should know, including what they want to find out, e.g. "Ask the cost and what the checkup involves." Null if nothing.'),
       clinicName: z.string().min(1).max(200).describe('Name of the clinic or business to call.'),
       clinicPhoneNumber: z
         .string()
