@@ -13,7 +13,7 @@ export const createReminderSchema = z.object({
   timezone: timezoneSchema.optional().default('UTC'),
   recurrenceRule: z.enum(['none', 'daily', 'weekly', 'monthly']).optional().default('none'),
   category: z.enum(['general', 'emi', 'insurance', 'utility']).optional().default('general'),
-  callEscalationEnabled: z.boolean().optional().default(false),
+  callEscalationEnabled: z.boolean().optional().default(true),
   escalationDelaySeconds: z.number().int().min(10).max(3600).optional().default(60),
   // 'whatsapp' sends the reminder as a WhatsApp message to recipientPhoneNumber
   // instead of notifying the user — see reminders.model.js's deliveryChannel comment.

@@ -47,9 +47,8 @@ export function registerRemindersTools() {
       'category "emi" for a loan/EMI/credit-card instalment, "insurance" for an insurance premium, ' +
       'or "utility" for an electricity/water/gas/broadband/phone/DTH bill, so it shows up grouped ' +
       'with the user\'s other bill reminders; omit it (or pass "general") for anything else. Set ' +
-      'callEscalationEnabled true when the user wants to be called if they miss it (e.g. "remind me ... ' +
-      'and call me if I don\'t see it") — escalationDelaySeconds controls how long it waits for the ' +
-      'reminder notification to be read before placing that call (default 60s).\n\n' +
+      'A reminder to the user rings their phone at the due time and reads it out; pass callEscalationEnabled ' +
+      'false only when the user says they do not want a call.\n\n' +
       'By default a reminder notifies the USER THEMSELVES. But whoever is named right after "remind" gets it: ' +
       '"remind me to call Pradeep" is for the user, while "remind Pradeep to call me" or "remind this number to ' +
       'call me back" is for Pradeep or that number, so it MUST use deliveryChannel "whatsapp", and the title is ' +

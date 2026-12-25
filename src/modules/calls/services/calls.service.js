@@ -561,7 +561,7 @@ export const callsService = {
         return {
           deduplicated: false,
           twiml: telephonyAdapter.buildGatherTwiml({
-            prompt: `This is your Canares AI reminder call. Reminder: ${title}. Say done if you've handled it, or just hang up to be reminded again later.`,
+            prompt: `This is your reminder: ${title}. Say done if you have taken care of it.`,
             actionUrl: webhookUrl(params.url, 'gather'),
           }),
         };
@@ -732,6 +732,11 @@ export const callsService = {
       const speech = String(params.payload.SpeechResult || '').toLowerCase();
       const reminderId = call.metadata?.reminderId;
       if (reminderId && /\bdone\b|\bcomplete/.test(speech)) {
+        // Completing a repeating reminder would end the whole series (next month's EMI too).
+        const reminder = await remindersService.getOne(call.userId, reminderId).catch(() => null);
+        if (reminder?.reminder?.recurrenceRule && reminder.reminder.recurrenceRule !== 'none') {
+          return { twiml: telephonyAdapter.buildSayAndHangupTwiml('Got it. I will remind you again next time. Goodbye.') };
+        }
         // Best-effort: the reminder may already be completed, cancelled, or
         // gone by the time the call reaches this point — none of that should
         // turn into a dropped call or an error message read to the user.

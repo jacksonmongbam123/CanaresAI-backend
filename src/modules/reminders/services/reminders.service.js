@@ -344,7 +344,7 @@ export const remindersService = {
       // the notification for it — meaningless when the reminder's point is to
       // message someone else instead, so it's forced off for that channel
       // regardless of what was passed in.
-      callEscalationEnabled: deliveryChannel === 'whatsapp' ? false : Boolean(input.callEscalationEnabled),
+      callEscalationEnabled: deliveryChannel === 'whatsapp' ? false : (input.callEscalationEnabled ?? true) !== false,
       escalationDelaySeconds: input.escalationDelaySeconds || 60,
       escalationStatus: 'none',
     });

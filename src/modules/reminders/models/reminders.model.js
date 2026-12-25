@@ -49,10 +49,8 @@ const reminderSchema = new Schema(
     // remindersService.create, not here, so the in-memory store (no schema
     // validation) behaves the same as Mongo.
     recipientPhoneNumber: { type: String, default: null, trim: true },
-    // Call-escalation: if the in-app/push notification for this reminder is still
-    // unread after escalationDelaySeconds, the user gets an automated phone call
-    // reading the reminder back to them. Off by default — existing reminders are
-    // unaffected until a user turns this on for one.
+    // Ring the user's own phone at the reminder time and read it out. On for every
+    // new reminder to yourself (remindersService.create); switchable per reminder.
     callEscalationEnabled: { type: Boolean, default: false },
     escalationDelaySeconds: { type: Number, default: 60, min: 10, max: 3600 },
     // Per-occurrence state, reset to 'none' whenever a fresh occurrence is scheduled
