@@ -11,6 +11,8 @@ export const placeCallSchema = z
   .object({
     contactId: z.string().min(1).optional(),
     phoneNumber: z.string().min(5).max(32).optional(),
+    // What the assistant should say when the call is answered.
+    message: z.string().trim().max(500).optional(),
   })
   .refine((d) => Boolean(d.contactId || d.phoneNumber), {
     message: 'contactId or phoneNumber is required',

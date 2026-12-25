@@ -56,7 +56,7 @@ function systemInstruction(appointment) {
     '- Your words are read aloud over a phone line. Reply in at most two short sentences.',
     '- Plain spoken English only. No lists, no markdown, no emoji, no URLs.',
     '- Be polite and brief: the person answering is a busy receptionist.',
-    '- If asked, say plainly that you are an automated assistant calling for ' + who + '.',
+    '- If asked, say plainly that you are an AI assistant calling for ' + who + '.',
     '',
     `What you are booking: ${appointment.serviceType}.`,
     appointment.preferredWindow ? `Preferred time: ${appointment.preferredWindow}.` : 'No preferred time was given: take the earliest reasonable slot.',
@@ -83,7 +83,7 @@ function systemInstruction(appointment) {
 function openingLine(appointment) {
   const who = appointment.requesterName || 'a client';
   const when = appointment.preferredWindow ? `, ideally ${appointment.preferredWindow}` : '';
-  return `Hello, I am an automated assistant calling on behalf of ${who}. I would like to book ${appointment.serviceType}${when}. Do you have anything available?`;
+  return `Hello, I am an AI assistant calling on behalf of ${who}. I would like to book ${appointment.serviceType}${when}. Do you have anything available?`;
 }
 
 function flatten(turns) {

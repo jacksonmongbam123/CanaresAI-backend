@@ -559,13 +559,16 @@ export const callsService = {
         };
       }
 
-      const greeting = settings?.greetingMessage || 'Hello, this is an automated call.';
+      // We rang them, so the inbound "the user is unavailable" greeting does not apply.
+      const owner = await UserRepository.findById(String(outboundCall.userId));
+      const name = String(owner?.name || '').trim();
+      const opening = { greetingMessage: `Hello, this is ${name ? `${name}'s` : 'an'} AI assistant.` };
       return {
         deduplicated: false,
         twiml:
           settings?.voiceEngine === 'relay'
-            ? callConversationService.buildOpeningRelayTwiml(settings)
-            : callConversationService.buildOpeningTwiml(settings || { greetingMessage: greeting }, params.url),
+            ? callConversationService.buildOpeningRelayTwiml(opening)
+            : callConversationService.buildOpeningTwiml(opening, params.url),
       };
     }
 
