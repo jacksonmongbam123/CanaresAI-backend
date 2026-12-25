@@ -412,9 +412,9 @@ export const whatsappService = {
             continue;
           }
 
-          const handledApproval = await whatsappAgentBridge.handleApprovalReply(link, incoming, requestId);
+          const handledApproval = await whatsappAgentBridge.handleApprovalReply(link, incoming, requestId, provider);
           if (!handledApproval && whatsappAgentBridge.canHandle(incoming)) {
-            await whatsappAgentBridge.handleInboundMessage(link, incoming, requestId);
+            await whatsappAgentBridge.handleInboundMessage(link, incoming, requestId, provider);
           }
           continue;
         }

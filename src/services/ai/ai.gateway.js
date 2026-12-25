@@ -186,7 +186,20 @@ export const aiGateway = {
   },
 
   async transcribeAudio(audioRef, options = {}) {
-    const res = await geminiAdapter.transcribeAudio(audioRef.base64, audioRef.mimeType, options);
+    // Voice notes and call recordings must not depend on one provider's credits,
+    // so any failure from the first moves on to the other.
+    const providers = textProviders();
+    if (providers.length === 0) providers.push({ name: 'gemini', adapter: geminiAdapter });
+    let res;
+    for (const [index, { name, adapter }] of providers.entries()) {
+      try {
+        res = await adapter.transcribeAudio(audioRef.base64, audioRef.mimeType, options);
+        break;
+      } catch (err) {
+        if (index === providers.length - 1) throw err;
+        logger.warn(`Transcription failed on ${name}, trying the next provider`, { error: err.message });
+      }
+    }
     await recordUsage(res, options.operation || 'transcribeAudio', options);
     return res;
   },

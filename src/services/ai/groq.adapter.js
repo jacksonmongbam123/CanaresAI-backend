@@ -260,6 +260,38 @@ function toOpenAiTools(tools) {
 }
 
 export const groqAdapter = {
+  /** Speech to text with Whisper, through Groq's OpenAI-compatible endpoint. */
+  async transcribeAudio(audioBase64, mimeType, _options = {}) {
+    const start = Date.now();
+    const model = process.env.GROQ_TRANSCRIBE_MODEL || 'whisper-large-v3';
+    const type = String(mimeType || 'audio/ogg').split(';')[0].trim();
+    const extension = { 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/x-wav': 'wav', 'audio/wave': 'wav' }[type];
+
+    const form = new FormData();
+    form.append('model', model);
+    // Groq tells the format from the file name.
+    form.append('file', new Blob([Buffer.from(audioBase64, 'base64')], { type }), `audio.${extension || type.split('/')[1]}`);
+
+    const res = await fetch(`${env.GROQ_BASE_URL}/audio/transcriptions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${getGroqApiKey()}` },
+      body: form,
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new AppError(502, ERROR_CODES.AI_PROVIDER_ERROR, `Audio transcription failed: Groq API ${res.status} ${detail}`);
+    }
+    const text = (await res.json()).text ?? '';
+    return {
+      output: text,
+      provider: 'groq',
+      model,
+      latencyMs: Date.now() - start,
+      estimatedTokens: Math.ceil(text.length / 4),
+    };
+  },
+
   async generateWithTools({ contents, tools, systemInstruction } = {}, options = {}) {
     const start = Date.now();
     const model = options.model || env.GROQ_MODEL;

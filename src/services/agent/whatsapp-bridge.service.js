@@ -19,7 +19,7 @@ import { documentsService } from '../../modules/documents/services/documents.ser
 import { whatsappLinkService } from '../../modules/whatsapp/services/whatsapp-link.service.js';
 import { enqueueJob } from '../../queues/producers/job.producer.js';
 import { aiGateway } from '../ai/ai.gateway.js';
-import { isWithinCustomerWindow, whatsappAdapter } from '../whatsapp/whatsapp.adapter.js';
+import { getWhatsappAdapter, isWithinCustomerWindow } from '../whatsapp/whatsapp-provider.js';
 import { logger } from '../../utils/logger.js';
 
 const MAX_WHATSAPP_TEXT = 4096; // Meta's own limit on a single text message body
@@ -30,8 +30,8 @@ function truncateForWhatsapp(text) {
 }
 
 /** Downloads the voice note and turns it into the agent's goal text. */
-async function goalFromVoiceNote(incoming, userId, requestId) {
-  const { buffer, mimeType } = await whatsappAdapter.downloadMedia(incoming.mediaId);
+async function goalFromVoiceNote(incoming, userId, requestId, adapter) {
+  const { buffer, mimeType } = await adapter.downloadMedia(incoming.mediaId);
   const transcription = await aiGateway.transcribeAudio(
     { base64: buffer.toString('base64'), mimeType: mimeType || 'audio/ogg' },
     { userId, requestId, operation: 'whatsapp.agent.transcribeVoiceNote' }
@@ -46,8 +46,8 @@ async function goalFromVoiceNote(incoming, userId, requestId) {
 /** Downloads the file, ingests it the same way the in-app upload endpoint does, and
  *  hands the agent a goal that references it — the agent's own documents.* tools
  *  do the actual reading, summarizing, and answering, same as for an in-app upload. */
-async function goalFromFileUpload(incoming, userId, requestId) {
-  const { buffer, mimeType } = await whatsappAdapter.downloadMedia(incoming.mediaId);
+async function goalFromFileUpload(incoming, userId, requestId, adapter) {
+  const { buffer, mimeType } = await adapter.downloadMedia(incoming.mediaId);
   const originalName = incoming.mediaFilename || `whatsapp-${incoming.type}-${Date.now()}`;
   const doc = await documentsService.uploadDocument({
     userId,
@@ -67,14 +67,14 @@ async function goalFromFileUpload(incoming, userId, requestId) {
   );
 }
 
-async function buildGoalText(incoming, userId, requestId) {
+async function buildGoalText(incoming, userId, requestId, adapter) {
   switch (incoming.type) {
     case 'audio':
     case 'voice':
-      return goalFromVoiceNote(incoming, userId, requestId);
+      return goalFromVoiceNote(incoming, userId, requestId, adapter);
     case 'document':
     case 'image':
-      return goalFromFileUpload(incoming, userId, requestId);
+      return goalFromFileUpload(incoming, userId, requestId, adapter);
     case 'text':
     default:
       return (incoming.body || '').trim();
@@ -93,12 +93,15 @@ export const whatsappAgentBridge = {
    * discipline as the rest of handleWebhook, so one bad message never breaks
    * the batch or leaves the user without a response.
    */
-  async handleInboundMessage(link, incoming, requestId) {
+  async handleInboundMessage(link, incoming, requestId, provider = link.provider) {
     const userId = String(link.userId);
+    // Replies and media downloads go through the provider the message arrived on:
+    // a Twilio voice note cannot be fetched (or answered) through Meta.
+    const adapter = getWhatsappAdapter(provider);
     try {
-      const message = await buildGoalText(incoming, userId, requestId);
+      const message = await buildGoalText(incoming, userId, requestId, adapter);
       if (!message) {
-        await whatsappAdapter.sendText(link.phone, "I didn't catch a message to act on — could you send that again?");
+        await adapter.sendText(link.phone, "I didn't catch a message to act on — could you send that again?");
         return;
       }
 
@@ -124,12 +127,12 @@ export const whatsappAgentBridge = {
       // hit on an existing run would just be noise). Runs that finish instantly
       // still only cost one extra short message; nothing here blocks the run itself.
       if (created && link.notifyOnRunCompleted !== false) {
-        await whatsappAdapter.sendText(link.phone, "On it — I'll message you here once I'm done.").catch(() => {});
+        await adapter.sendText(link.phone, "On it — I'll message you here once I'm done.").catch(() => {});
       }
     } catch (err) {
       const text = err instanceof Error ? err.message : String(err);
       logger.warn('WhatsApp agent inbound handling failed', { requestId, userId, error: text });
-      await whatsappAdapter
+      await adapter
         .sendText(link.phone, `Sorry, I couldn't start on that: ${truncateForWhatsapp(text)}`)
         .catch(() => {});
     }
@@ -142,7 +145,7 @@ export const whatsappAgentBridge = {
    * Returns false if the id wasn't one of ours, so the caller can fall back
    * to ordinary handling.
    */
-  async handleApprovalReply(link, incoming, requestId) {
+  async handleApprovalReply(link, incoming, requestId, provider = link.provider) {
     // A true button payload (Meta's tappable quick replies) is the normal
     // case; Twilio has no equivalent ad-hoc button (see
     // twilio-whatsapp.adapter.js's sendInteractiveButtons), so its "buttons"
@@ -160,7 +163,7 @@ export const whatsappAgentBridge = {
     } catch (err) {
       const text = err instanceof Error ? err.message : String(err);
       logger.warn('WhatsApp approval reply handling failed', { requestId, userId, approvalId, error: text });
-      await whatsappAdapter
+      await getWhatsappAdapter(provider)
         .sendText(link.phone, `Couldn't record that decision: ${truncateForWhatsapp(text)}`)
         .catch(() => {});
     }
