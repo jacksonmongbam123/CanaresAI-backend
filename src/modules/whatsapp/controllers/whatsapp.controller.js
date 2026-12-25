@@ -43,6 +43,14 @@ export const whatsappController = {
     }
   },
 
+  async deleteConversation(req, res, next) {
+    try {
+      sendSuccess(res, await whatsappService.deleteConversation(req.params.phone));
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async sendMessage(req, res, next) {
     try {
       const message = await whatsappService.sendMessage(req.user.id, req.body);

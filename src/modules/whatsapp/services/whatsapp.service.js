@@ -214,6 +214,19 @@ export const whatsappService = {
     }));
   },
 
+  /**
+   * Removes a thread and its messages from this inbox. Nothing is recalled from the
+   * other phone, and their next message starts the thread again.
+   */
+  async deleteConversation(customerPhone) {
+    const phone = normalisePhone(customerPhone);
+    const conversation = await WhatsappConversationRepository.findOne({ customerPhone: phone });
+    if (!conversation) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Conversation not found');
+    await WhatsappMessageRepository.deleteMany({ customerPhone: phone });
+    await WhatsappConversationRepository.deleteOne({ _id: conversation._id });
+    return { deleted: true };
+  },
+
   async listMessages(customerPhone) {
     const phone = normalisePhone(customerPhone);
     const conversation = await WhatsappConversationRepository.findOne({ customerPhone: phone });

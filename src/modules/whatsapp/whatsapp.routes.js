@@ -20,6 +20,11 @@ router.get(
   validate({ params: conversationParamsSchema }),
   whatsappController.listMessages
 );
+router.delete(
+  '/conversations/:phone',
+  validate({ params: conversationParamsSchema }),
+  whatsappController.deleteConversation
+);
 router.post('/send', validate({ body: sendMessageSchema }), whatsappController.sendMessage);
 
 // Task 7: linking a personal WhatsApp number to this account as an agent channel.
