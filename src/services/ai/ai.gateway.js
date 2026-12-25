@@ -103,6 +103,41 @@ async function withProviderFallback(operation, call) {
   throw lastErr;
 }
 
+/**
+ * Tool-calling turns are the slow ones, and a provider that hangs used to use up the
+ * whole run before the other was ever asked. While there is another to fall back to,
+ * each one gets this long; a provider that hung goes to the back of the queue for a
+ * few minutes, so the following turns do not wait on it again.
+ */
+export const turnLimits = { firstTryMs: 25_000, cooldownMs: 5 * 60_000 };
+const slowUntil = new Map();
+
+async function withTurnFallback(operation, options, call) {
+  const now = Date.now();
+  const isSlow = (p) => (slowUntil.get(p.name) ?? 0) > now;
+  const providers = textProviders().sort((a, b) => Number(isSlow(a)) - Number(isSlow(b)));
+  if (providers.length < 2) return withProviderFallback(operation, (adapter) => call(adapter, options));
+
+  const [first, second] = providers;
+  const limit = Math.min(options.timeoutMs || turnLimits.firstTryMs, turnLimits.firstTryMs);
+  const startedAt = Date.now();
+  try {
+    return await call(first.adapter, { ...options, timeoutMs: limit });
+  } catch (err) {
+    if (!(isRetryableAiError(err) || isAuthAiError(err))) throw err;
+    const message = err instanceof Error ? err.message : String(err);
+    if (/timed out/i.test(message)) slowUntil.set(first.name, Date.now() + turnLimits.cooldownMs);
+    logger.warn('AI provider call failed, falling back to the other provider', {
+      operation,
+      provider: first.name,
+      fallback: second.name,
+      error: message,
+    });
+    const timeoutMs = options.timeoutMs && Math.max(1000, options.timeoutMs - (Date.now() - startedAt));
+    return call(second.adapter, { ...options, timeoutMs });
+  }
+}
+
 /** Runs `call` against each adapter that can read the files until one succeeds. */
 async function withFileReader(inlineParts, operation, call) {
   const readers = fileReaders(inlineParts);
@@ -229,7 +264,9 @@ export const aiGateway = {
       await subscriptionsService.assertQuota(options.userId, 'ai_tokens');
     }
     const operation = options.operation || 'agent.turn';
-    const res = await withProviderFallback(operation, (adapter) => adapter.generateWithTools(input, options));
+    const res = await withTurnFallback(operation, options, (adapter, attempt) =>
+      adapter.generateWithTools(input, attempt)
+    );
     await recordUsage(res, operation, options);
     return res;
   },
