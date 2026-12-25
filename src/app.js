@@ -17,6 +17,7 @@ import appointmentsRoutes from './modules/appointments/appointments.routes.js';
 import authRoutes from './modules/auth/auth.routes.js';
 import callAssistantRoutes from './modules/call-assistant/callAssistant.routes.js';
 import callsRoutes from './modules/calls/calls.routes.js';
+import recordingsRoutes from './modules/calls/recordings.routes.js';
 import plivoWebhookRoutes from './modules/calls/plivoWebhook.routes.js';
 import telephonyWebhookRoutes from './modules/calls/telephonyWebhook.routes.js';
 import calendarRoutes from './modules/calendar/calendar.routes.js';
@@ -117,6 +118,7 @@ export function createBackendApp() {
   app.use('/api/v1/auth', authRoutes);
   app.use('/api/v1/users', usersRoutes);
   app.use('/api/v1/calls', callsRoutes);
+  app.use('/api/v1/recordings', recordingsRoutes);
   app.use('/api/v1/call-settings', callAssistantRoutes);
   app.use('/api/v1/webhooks/telephony', telephonyWebhookRoutes);
   app.use('/api/v1/webhooks/plivo', plivoWebhookRoutes);

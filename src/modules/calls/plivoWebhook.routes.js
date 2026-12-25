@@ -36,5 +36,6 @@ router.use(webhookRateLimiter);
 router.post('/incoming', handle('handleIncomingWebhook'));
 router.post('/gather', handle('handleGatherWebhook'));
 router.post('/status', handle('handleStatusWebhook'));
+router.post('/recording', handle('handleRecordingWebhook'));
 
 export default router;

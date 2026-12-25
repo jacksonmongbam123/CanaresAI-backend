@@ -15,6 +15,7 @@ import { remindersService } from '../../reminders/services/reminders.service.js'
 import { appointmentConversationService } from '../../appointments/services/appointmentConversation.service.js';
 import { appointmentsService } from '../../appointments/services/appointments.service.js';
 import { callConversationService } from './callConversation.service.js';
+import { recordingLink, withRecording } from './recordings.js';
 import { decryptSensitiveText } from '../../../utils/crypto.js';
 import { phoneLookupCandidates, toDialablePhoneNumber } from '../../../utils/phone.js';
 import { UserRepository } from '../../auth/auth.repository.js';
@@ -481,7 +482,31 @@ export const callsService = {
     };
   },
 
+  async getRecordingLink(userId, callId) {
+    const call = await CallRepository.findOne({ _id: callId, userId });
+    if (!call) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Call record not found');
+    if (!call.metadata?.recordingUrl) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'This call has no recording');
+    return { url: recordingLink(String(call._id)) };
+  },
+
+  /** The audio is kept by the phone provider and fetched when played, so it outlives server restarts. */
+  async getRecordingAudio(callId) {
+    const call = await CallRepository.findOne({ _id: callId });
+    const recordingUrl = call?.metadata?.recordingUrl;
+    if (!recordingUrl) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'This call has no recording');
+    const settings = await CallSettingsRepository.findOne({ userId: call.userId });
+    return telephonyAdapter.downloadRecording(recordingUrl, {
+      accountSid: settings?.telephonySubaccountSid || undefined,
+      authToken: decryptTenantToken(settings),
+    });
+  },
+
   async handleIncomingWebhook(params) {
+    const result = await this.answerIncomingCall(params);
+    return { ...result, twiml: withRecording(result.twiml, params.url) };
+  },
+
+  async answerIncomingCall(params) {
     // This fires both for a fresh inbound call (tenant found by the dialled
     // "To" number) and for Twilio reporting an outbound call we placed being
     // answered (tenant found by the existing outbound Call record) — resolve
@@ -846,8 +871,12 @@ export const callsService = {
     const call = await CallRepository.findOne({ providerCallId: callSid });
     if (call && recordingUrl) {
       if (!telephonyAdapter.isAllowedRecordingUrl(recordingUrl)) {
-        throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'RecordingUrl is not a Twilio address');
+        throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'RecordingUrl is not a phone provider address');
       }
+      await CallRepository.updateOne({ _id: call._id }, { metadata: { ...(call.metadata || {}), recordingUrl } });
+      // A conversation the assistant held already has its transcript; keep that one
+      const transcript = await CallTranscriptRepository.findOne({ callId: String(call._id) });
+      if (transcript?.turns?.length) return { acknowledged: true };
       // The worker downloads and stores the audio, transcribes it, then summarises the call
       await enqueueJob(
         QUEUES.AI_CALL,

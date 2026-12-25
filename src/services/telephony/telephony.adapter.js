@@ -148,7 +148,8 @@ export const telephonyAdapter = {
     } catch {
       return false;
     }
-    if (url.protocol === 'https:' && (url.hostname === 'twilio.com' || url.hostname.endsWith('.twilio.com'))) {
+    const from = (domain) => url.hostname === domain || url.hostname.endsWith(`.${domain}`);
+    if (url.protocol === 'https:' && (from('twilio.com') || from('plivo.com'))) {
       return true;
     }
     return env.NODE_ENV !== 'production' && ['localhost', '127.0.0.1'].includes(url.hostname);
@@ -169,10 +170,11 @@ export const telephonyAdapter = {
     const sid = accountSid || env.TWILIO_ACCOUNT_SID;
     const token = authToken || env.TWILIO_AUTH_TOKEN;
     const headers = {};
-    if (sid && token) {
+    // Twilio's credentials go to Twilio only; Plivo recording addresses open without them
+    if (sid && token && !new URL(recordingUrl).hostname.endsWith('plivo.com')) {
       headers.Authorization = `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`;
     }
-    const res = await fetch(`${recordingUrl}.mp3`, { headers, signal: AbortSignal.timeout(30_000) });
+    const res = await fetch(recordingUrl.endsWith('.mp3') ? recordingUrl : `${recordingUrl}.mp3`, { headers, signal: AbortSignal.timeout(30_000) });
     if (!res.ok) {
       throw new Error(`Recording download failed with HTTP ${res.status}`);
     }

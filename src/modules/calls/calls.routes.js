@@ -17,6 +17,7 @@ router.get('/', callsController.list);
 router.get('/:id', callsController.getOne);
 router.get('/:id/transcript', callsController.transcript);
 router.get('/:id/summary', callsController.summary);
+router.get('/:id/recording-link', callsController.recordingLink);
 router.post('/:id/summarize', callsController.summarize);
 
 export default router;

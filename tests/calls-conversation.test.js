@@ -51,7 +51,7 @@ describe('inbound voice conversation', () => {
     const res = await h.twilio('incoming', { CallSid: sid, To: number, From: '+919999000001' });
 
     assert.equal(res.status, 200);
-    assert.equal(res.text.includes('<Record'), false, 'conversation mode does not open with a recording');
+    assert.equal(res.text.includes('<Record '), false, 'conversation mode does not open with a voicemail recording');
     assert.ok(res.text.includes('<Gather input="speech"'), 'caller is listened to');
     assert.ok(res.text.includes('Hello, how can I help you?'), 'the configured greeting is spoken');
     assert.ok(

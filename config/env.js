@@ -112,6 +112,8 @@ const envSchema = z.object({
   WHATSAPP_APP_ID: optionalString,
   WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID: optionalString,
   TWILIO_ACCOUNT_SID: optionalString,
+  // Record calls (the callee is told). Set to 'false' to switch off.
+  CALL_RECORDING: z.string().trim().default('true'),
   TWILIO_AUTH_TOKEN: optionalString,
   TWILIO_WEBHOOK_SECRET: optionalString,
   // The Twilio number outbound calls/SMS are placed from, when a per-user

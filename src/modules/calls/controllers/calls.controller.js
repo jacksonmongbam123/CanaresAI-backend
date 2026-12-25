@@ -38,6 +38,14 @@ export const callsController = {
     }
   },
 
+  async recordingLink(req, res, next) {
+    try {
+      sendSuccess(res, await callsService.getRecordingLink(req.user.id, String(req.params.id)));
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async summarize(req, res, next) {
     try {
       const result = await callsService.rerunSummary(

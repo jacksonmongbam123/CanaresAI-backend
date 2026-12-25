@@ -40,6 +40,7 @@ export function toTwilioPayload(body = {}) {
     To: e164(body.To),
     ...(body.ForwardedFrom ? { ForwardedFrom: e164(body.ForwardedFrom) } : {}),
     ...(body.Speech !== undefined ? { SpeechResult: body.Speech, Confidence: body.SpeechConfidenceScore } : {}),
+    ...(body.RecordUrl ? { RecordingUrl: body.RecordUrl } : {}),
     ...(body.Duration !== undefined ? { CallDuration: body.Duration } : {}),
   };
 }
@@ -54,8 +55,11 @@ export function toPlivoXml(twiml, { requestUrl }) {
   const listen = (action, lang = language) =>
     `<GetInput inputType="speech" action="${action}" method="POST" language="${lang}" executionTimeout="15" speechEndTimeout="auto">`;
 
+  const recorded = new URL('/api/v1/webhooks/plivo/recording', requestUrl).toString();
+
   return (
     twiml
+      .replace(/<Start><Recording\b[^>]*\/><\/Start>/, `<Record recordSession="true" maxLength="3600" redirect="false" callbackUrl="${recorded}" />`)
       // Conversation Relay is Twilio-only: hold the same conversation turn by turn instead.
       .replace(/<Connect>\s*<ConversationRelay[\s\S]*?<\/Connect>/, (block) => {
         const action = new URL('/api/v1/webhooks/plivo/gather', requestUrl).toString();
@@ -69,7 +73,7 @@ export function toPlivoXml(twiml, { requestUrl }) {
       .replace(/<Redirect\b[^>]*>([^<]*)<\/Redirect>/g, (_, url) => `<Redirect method="POST">${toPlivoUrl(url)}</Redirect>`)
       .replace(/<Pause length=/g, '<Wait length=')
       .replace(/<Reject\b[^>]*\/>/g, '<Hangup reason="rejected" />')
-      .replace(/<Record\b[^>]*\/>/g, (tag) => `<Record maxLength="${attr(tag, 'maxLength') || 120}" playBeep="true" redirect="false" />`)
+      .replace(/<Record\b(?![^>]*recordSession)[^>]*\/>/g, (tag) => `<Record maxLength="${attr(tag, 'maxLength') || 120}" playBeep="true" redirect="false" callbackUrl="${recorded}" />`)
       .replace(/<Dial>([^<]*)<\/Dial>/g, '<Dial><Number>$1</Number></Dial>')
   );
 }
