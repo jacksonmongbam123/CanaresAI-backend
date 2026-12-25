@@ -20,7 +20,7 @@ function sampleFromSchema(schema, name, prompt) {
       Object.entries(schema.properties || {}).map(([key, value]) => [key, sampleFromSchema(value, key, prompt)])
     );
   }
-  if (name === 'stillToAsk') return /UNASKED/.test(prompt) && !/Do not end the call yet/.test(prompt) ? ['the fees'] : [];
+  if (name === 'stillToAsk') return /UNASKED/.test(prompt) ? ['the fees'] : [];
   if (name === 'clinicEnding') return /BYENOW/.test(prompt);
   if (type === 'ARRAY') return [sampleFromSchema(schema.items || { type: 'STRING' }, name, prompt)];
   if (type === 'NUMBER' || type === 'INTEGER') return 0.91;

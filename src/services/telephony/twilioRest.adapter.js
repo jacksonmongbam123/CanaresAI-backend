@@ -80,7 +80,6 @@ export const twilioRestAdapter = {
       From: from,
       Url: url,
       StatusCallback: statusCallback,
-      StatusCallbackEvent: 'initiated ringing answered completed',
       StatusCallbackMethod: 'POST',
     });
     return { sid: payload.sid, status: payload.status };

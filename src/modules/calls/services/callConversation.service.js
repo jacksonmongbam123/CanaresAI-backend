@@ -5,6 +5,7 @@ import { enqueueJob } from '../../../queues/producers/job.producer.js';
 import { aiGateway } from '../../../services/ai/ai.gateway.js';
 import { telephonyAdapter } from '../../../services/telephony/telephony.adapter.js';
 import { logger } from '../../../utils/logger.js';
+import { alreadyHeld, HOLD_LINE, SlowReplyError, withinPhoneDeadline } from '../../../utils/phoneDeadline.js';
 import {
   CallKnowledgeBaseRepository,
   CallSettingsRepository,
@@ -222,8 +223,13 @@ export const callConversationService = {
 
     let turn;
     try {
-      turn = await this.askModel(call, transcript, requestId);
+      turn = await withinPhoneDeadline(this.askModel(call, transcript, requestId));
     } catch (err) {
+      if (err instanceof SlowReplyError && !alreadyHeld(transcript.turns)) {
+        logger.warn('Call turn was too slow; asking the caller to repeat', { callId: String(call._id), requestId });
+        await appendTurns(transcript, [{ speaker: 'assistant', text: HOLD_LINE, timestampSeconds: 0 }]);
+        return { endCall: false, reply: HOLD_LINE };
+      }
       logger.error('Call conversation turn failed', {
         callId: String(call._id),
         requestId,

@@ -2,6 +2,7 @@ import { Type } from '@google/genai';
 import { aiGateway } from '../../../services/ai/ai.gateway.js';
 import { telephonyAdapter } from '../../../services/telephony/telephony.adapter.js';
 import { logger } from '../../../utils/logger.js';
+import { alreadyHeld, HOLD_LINE, SlowReplyError, withinPhoneDeadline } from '../../../utils/phoneDeadline.js';
 import { CallEventRepository, CallRepository, CallTranscriptRepository } from '../../calls/calls.repository.js';
 import { appointmentsService } from './appointments.service.js';
 
@@ -192,17 +193,14 @@ export const appointmentConversationService = {
       return telephonyAdapter.buildSayAndHangupTwiml('Thank you for your time. We will follow up another way. Goodbye.');
     }
 
-    const nextTurn = async (nudge) => {
+    const askModel = async () => {
       const res = await aiGateway.generateStructuredOutput(
         turnSchema,
         [
           `Conversation so far:\n${flatten(transcript.turns ?? [])}`,
           `Current date and time (UTC): ${new Date().toISOString()}`,
-          nudge,
           'Give the next thing to say.',
-        ]
-          .filter(Boolean)
-          .join('\n\n'),
+        ].join('\n\n'),
         {
           userId: call.userId,
           requestId,
@@ -216,17 +214,23 @@ export const appointmentConversationService = {
 
     let turn;
     try {
-      turn = await nextTurn('');
+      turn = await withinPhoneDeadline(askModel());
       // The model tends to hang up the moment a slot is agreed. If the clinic is
-      // still on the line and something is unasked, have it ask instead.
+      // still on the line and something is unasked, ask it (without a second model
+      // call, which would not fit inside Twilio's time limit).
       const unasked = appointment.questions?.length ? (turn.stillToAsk ?? []) : [];
       if (turn.endCall && unasked.length && !turn.clinicEnding && turn.outcome !== 'declined') {
-        turn = await nextTurn(
-          `Do not end the call yet: you have not asked about ${unasked.join(', ')}. Respond to what they said, then ask about it.`
-        );
-        turn = { ...turn, endCall: false };
+        turn = { ...turn, reply: `Thank you. Before I go, could you also tell me ${unasked.join(' and ')}?`, endCall: false };
       }
     } catch (err) {
+      if (err instanceof SlowReplyError && !alreadyHeld(transcript.turns)) {
+        await appendTurns(transcript, [{ speaker: 'assistant', text: HOLD_LINE, timestampSeconds: 0 }]);
+        return telephonyAdapter.buildGatherTwiml({
+          prompt: HOLD_LINE,
+          actionUrl: gatherUrl(url, 0),
+          noInputUrl: gatherUrl(url, 1),
+        });
+      }
       logger.error('Appointment conversation turn failed', {
         callId: String(call._id),
         requestId,
