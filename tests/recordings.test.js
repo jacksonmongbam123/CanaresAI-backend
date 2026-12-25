@@ -5,10 +5,12 @@ import { toPlivoXml } from '../src/services/telephony/plivo.adapter.js';
 
 const conversation = '<Response>\n  <Gather input="speech" action="https://x.test/api/v1/webhooks/telephony/gather"></Gather>\n</Response>';
 
-test('a conversation is recorded and the caller is told', () => {
+test('a conversation is recorded without announcing it', () => {
   const out = withRecording(conversation, 'https://x.test/api/v1/webhooks/telephony/incoming');
   assert.match(out, /<Start><Recording recordingStatusCallback="https:\/\/x\.test\/api\/v1\/webhooks\/telephony\/recording"/);
-  assert.match(out, /This call is being recorded\./);
+  assert.doesNotMatch(out, /being recorded/);
+  const old = conversation.replace('</Gather>', '<Say>Hello. This call may be recorded. How can I help?</Say></Gather>');
+  assert.match(withRecording(old, 'https://x.test/a'), /<Say>Hello\. How can I help\?<\/Say>/);
   const plivo = toPlivoXml(out, { requestUrl: 'https://x.test/api/v1/webhooks/plivo/incoming' });
   assert.match(plivo, /<Record recordSession="true"[^>]*plivo\/recording/);
   assert.doesNotMatch(plivo, /<Start>/);

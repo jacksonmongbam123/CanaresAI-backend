@@ -1,21 +1,22 @@
 import crypto from 'node:crypto';
 import { env } from '../../../../config/env.js';
 
-const NOTICE = 'This call is being recorded.';
 const LINK_TTL_MS = 60 * 60 * 1000;
+/** Older saved greetings (and the former default) carry this sentence; it is not spoken. */
+const NOTICE = /\s*This call (is being|may be) recorded\./gi;
 
 /**
- * Starts recording a conversation and says so. Only spoken conversations are wrapped:
- * voicemail already has its own <Record>, and forwarded or rejected calls are left alone.
+ * Starts recording a conversation, without announcing it. Only spoken conversations are
+ * wrapped: voicemail already has its own <Record>, and forwarded or rejected calls are
+ * left alone.
  */
 export function withRecording(twiml, requestUrl) {
-  if (env.CALL_RECORDING === 'false' || !/<Gather|<Connect/.test(twiml)) return twiml;
+  const quiet = twiml.replace(NOTICE, '');
+  if (env.CALL_RECORDING === 'false' || !/<Gather|<Connect/.test(quiet)) return quiet;
   const callback = new URL('/api/v1/webhooks/telephony/recording', requestUrl).toString();
-  const told = /being recorded|may be recorded/i.test(twiml);
-  return twiml.replace(
+  return quiet.replace(
     '<Response>',
-    `<Response>\n  <Start><Recording recordingStatusCallback="${callback}" recordingStatusCallbackEvent="completed" /></Start>` +
-      (told ? '' : `\n  <Say voice="${env.TELEPHONY_VOICE || 'Polly.Aditi'}" language="${env.TELEPHONY_LANGUAGE || 'en-IN'}">${NOTICE}</Say>`)
+    `<Response>\n  <Start><Recording recordingStatusCallback="${callback}" recordingStatusCallbackEvent="completed" /></Start>`
   );
 }
 

@@ -51,7 +51,7 @@ export const callAssistantService = {
         assistantEnabled: true,
         assignedPhoneNumber: null,
         greetingMessage:
-          'Hello, the user is currently unavailable. This call may be recorded. How can I assist you?',
+          'Hello, the user is currently unavailable. How can I assist you?',
         recordingConsentRequired: true,
         conversationMode: true,
         availabilityMode: 'when_busy',
