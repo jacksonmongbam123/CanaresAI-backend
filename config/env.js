@@ -126,6 +126,10 @@ const envSchema = z.object({
   // Twilio retired the free "alice" voice in 2023 and silently remaps it; en-IN lands on a
   // paid Polly voice. Naming the voice keeps that choice (and its cost) explicit.
   TELEPHONY_VOICE: z.string().trim().default('Polly.Aditi'),
+  // Indian number for forwarded calls. Calls out and WhatsApp stay on Twilio.
+  PLIVO_AUTH_TOKEN: optionalString,
+  PLIVO_PHONE_NUMBER: optionalString,
+  PLIVO_VOICE: z.string().trim().default('Polly.Aditi'),
   TELEPHONY_LANGUAGE: z.string().trim().default('en-IN'),
   GOOGLE_OAUTH_CLIENT_ID: optionalString,
   GOOGLE_OAUTH_CLIENT_SECRET: optionalString,

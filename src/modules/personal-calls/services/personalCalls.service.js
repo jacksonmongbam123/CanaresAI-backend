@@ -56,7 +56,8 @@ export const DEVICE_EVENTS_PATH = '/api/v1/personal-calls/device-events';
 const jobIdFor = (eventId) => `personal-callback-${eventId}`;
 
 function assistantNumberFor(settings) {
-  return settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER || null;
+  // The number the user forwards their missed and declined calls to.
+  return env.PLIVO_PHONE_NUMBER || settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER || null;
 }
 
 function publicSettings(settings) {

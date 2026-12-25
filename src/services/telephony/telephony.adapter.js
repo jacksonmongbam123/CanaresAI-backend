@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { env } from '../../../config/env.js';
 import { timingSafeEqualHex } from '../../utils/crypto.js';
+import { PLIVO_VERIFIED } from './plivo.adapter.js';
 
 function escapeXml(value) {
   return String(value)
@@ -34,6 +35,8 @@ export const telephonyAdapter = {
    * on the shared main account (today's default, pre-reseller).
    */
   verifyTwilioSignature(params) {
+    if (params.signatureHeader === PLIVO_VERIFIED) return true;
+
     const secret = params.authToken || env.TWILIO_AUTH_TOKEN || env.TWILIO_WEBHOOK_SECRET;
     if (!secret) {
       return env.NODE_ENV !== 'production';

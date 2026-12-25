@@ -90,7 +90,7 @@ async function findSettingsByForwardedFrom(forwardedFrom) {
  * call can only be theirs.
  */
 async function findSoleCoveredSettings(calledNumber) {
-  if (!env.TWILIO_PHONE_NUMBER || calledNumber !== env.TWILIO_PHONE_NUMBER) return null;
+  if (!calledNumber || ![env.TWILIO_PHONE_NUMBER, env.PLIVO_PHONE_NUMBER].includes(calledNumber)) return null;
   const covered = await CallSettingsRepository.findMany({ personalCallBackupEnabled: true }, { limit: 2 });
   return covered.length === 1 ? covered[0] : null;
 }
