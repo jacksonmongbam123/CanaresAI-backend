@@ -1,5 +1,6 @@
 import { CalendarEventRepository } from '../modules/calendar/calendar.repository.js';
 import { notificationService } from '../services/email/notification.service.js';
+import { sendOwnerWhatsapp } from '../services/whatsapp/self-notify.js';
 import { formatClockTime } from '../utils/timezone.js';
 import { logger } from '../utils/logger.js';
 
@@ -49,6 +50,12 @@ export async function checkUpcomingEventReminders(now = new Date()) {
         body: `Starts at ${formatClockTime(event.startAt, event.timezone)}`,
         idempotencyKey: `evt-upcoming:${event._id}:${event.startAt}`,
         metadata: { eventId: String(event._id) },
+      });
+      await sendOwnerWhatsapp(event.userId, {
+        kind: 'event',
+        title: event.title,
+        at: event.startAt,
+        timezone: event.timezone,
       });
     } catch (err) {
       logger.warn('Failed to dispatch event reminder notification', {

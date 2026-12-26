@@ -34,6 +34,7 @@ export const notificationsService = {
         reminderEnabled: true,
         calendarEnabled: true,
         callEnabled: true,
+        whatsappEnabled: true,
         soundEnabled: true,
         vibrationEnabled: true,
         quietHoursStart: null,

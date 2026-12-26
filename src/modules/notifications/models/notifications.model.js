@@ -61,6 +61,8 @@ const notificationPreferenceSchema = new Schema(
     reminderEnabled: { type: Boolean, default: true },
     calendarEnabled: { type: Boolean, default: true },
     callEnabled: { type: Boolean, default: true },
+    // WhatsApp copies of the user's own reminders, bills and events.
+    whatsappEnabled: { type: Boolean, default: true },
     // Android can't have its sound/vibration changed per-notification once a
     // channel exists (see ANDROID_NOTIFICATION_CHANNELS) — these only govern
     // the in-app alert shown while the app is in the foreground

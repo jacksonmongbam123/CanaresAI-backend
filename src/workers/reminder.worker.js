@@ -8,6 +8,7 @@ import {
 import { whatsappService } from '../modules/whatsapp/services/whatsapp.service.js';
 import { enqueueJob } from '../queues/producers/job.producer.js';
 import { notificationService } from '../services/email/notification.service.js';
+import { sendOwnerWhatsapp } from '../services/whatsapp/self-notify.js';
 import { emitToUser } from '../sockets/events.js';
 import { logger } from '../utils/logger.js';
 
@@ -176,6 +177,16 @@ export async function processReminderJob(data) {
       { _id: reminderId, userId },
       { status: 'triggered', nextRunAt: null }
     );
+  }
+
+  // Last, so a slow WhatsApp API never delays the call or the next occurrence.
+  if (reminder.deliveryChannel !== 'whatsapp') {
+    await sendOwnerWhatsapp(userId, {
+      kind: reminder.category,
+      title: reminder.title,
+      at: reminder.scheduledAtUtc,
+      timezone: reminder.timezone,
+    });
   }
 
   logger.info('Reminder worker triggered occurrence', { reminderId, occurrenceKey });

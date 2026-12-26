@@ -7,6 +7,7 @@ export const updatePreferencesSchema = z.object({
   reminderEnabled: z.boolean().optional(),
   calendarEnabled: z.boolean().optional(),
   callEnabled: z.boolean().optional(),
+  whatsappEnabled: z.boolean().optional(),
   soundEnabled: z.boolean().optional(),
   vibrationEnabled: z.boolean().optional(),
   quietHoursStart: z.string().nullable().optional(),
