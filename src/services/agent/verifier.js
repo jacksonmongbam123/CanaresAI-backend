@@ -50,6 +50,13 @@ const TOOL_TO_CLAIM_KIND = {
   'reminders.complete': 'update',
   'ocr.extract': 'update',
   'notify.send_to_self': 'send',
+  'circle.send': ['create', 'send'],
+  'circle.add_friend': ['send', 'create'],
+  'circle.respond_request': ['update', 'create'],
+  'circle.create_group': 'create',
+  'circle.update_group': ['update', 'create', 'delete'],
+  'circle.delete_group': 'delete',
+  'circle.remove_friend': 'delete',
 };
 
 /**
@@ -65,7 +72,7 @@ export function checkFinalAnswerGrounded(finalText, completedSteps) {
   const achievedKinds = new Set(
     completedSteps
       .filter((s) => s.type === 'tool_call' && s.status === 'succeeded')
-      .map((s) => TOOL_TO_CLAIM_KIND[s.toolName])
+      .flatMap((s) => TOOL_TO_CLAIM_KIND[s.toolName] ?? [])
       .filter(Boolean)
   );
 

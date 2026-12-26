@@ -1,5 +1,6 @@
 import { registerAppointmentsTools } from './appointments.tools.js';
 import { registerCalendarTools } from './calendar.tools.js';
+import { registerCircleTools } from './circle.tools.js';
 import { registerDocumentsTools } from './documents.tools.js';
 import { registerNotesTools } from './notes.tools.js';
 import { registerRemindersTools } from './reminders.tools.js';
@@ -37,6 +38,7 @@ let registered = false;
 export function registerAllTools() {
   if (registered) return;
   registerCalendarTools();
+  registerCircleTools();
   registerDocumentsTools();
   registerNotesTools();
   registerRemindersTools();

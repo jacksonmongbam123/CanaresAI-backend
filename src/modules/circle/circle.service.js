@@ -226,12 +226,17 @@ export const circleService = {
    * Creates the chosen items in every member's own account. Friendship is
    * checked again here, and one member's failure does not stop the others.
    */
-  async sendToGroup(userId, groupId, { title, types, at, includeMe }) {
-    const user = await requirePhone(userId);
+  async sendToGroup(userId, groupId, input) {
     const group = await ownGroup(userId, groupId);
+    if (!group.memberIds.length) throw invalid('This group has no members yet.');
+    return this.sendToFriends(userId, group.memberIds, input);
+  },
+
+  async sendToFriends(userId, friendUserIds, { title, types, at, includeMe }) {
+    const user = await requirePhone(userId);
     const friends = await friendIds(user);
-    const members = group.memberIds.filter((id) => friends.has(id));
-    if (!members.length) throw invalid('This group has no members yet.');
+    const members = [...new Set(friendUserIds.map(String))].filter((id) => friends.has(id));
+    if (!members.length) throw invalid('None of them is a friend in Circle yet.');
 
     const wants = new Set(types);
     if (!at && wants.has('event')) throw invalid('Choose a date and time for the event.');
@@ -281,7 +286,7 @@ export const circleService = {
 
       if (!own) {
         await tell(memberId, {
-          key: `circle-send:${group._id}:${memberId}:${due}:${Date.now()}`,
+          key: `circle-send:${userId}:${memberId}:${due}:${Date.now()}`,
           title: `${user.name} sent you: ${[...wants].join(', ')}`,
           body: title,
           // Reminders and events message them when due; a task on its own has no such moment.

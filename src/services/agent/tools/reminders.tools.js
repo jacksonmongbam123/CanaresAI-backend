@@ -16,7 +16,7 @@ async function whatsappDeliveryWarning(reminder) {
 }
 
 /** The due time as the user would say it, not in UTC. */
-function localTime({ scheduledAtUtc, timezone }) {
+export function localTime({ scheduledAtUtc, timezone }) {
   const format = (timeZone) =>
     new Date(scheduledAtUtc).toLocaleString('en-IN', { timeZone, weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
   try {

@@ -35,7 +35,8 @@ export const SPECIALISTS = {
     id: 'communication',
     label: 'Communication',
     description:
-      "Reads the user's call summaries, transcripts and caller intent, and can notify the user of something themselves.",
+      "Reads the user's call summaries, transcripts and caller intent, can notify the user of something themselves, and handles Circle: " +
+      'friends, friend requests, groups, and reminders, calls, events or tasks for them.',
   },
   web: {
     id: 'web',

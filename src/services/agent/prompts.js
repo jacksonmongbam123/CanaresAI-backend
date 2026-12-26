@@ -73,6 +73,9 @@ export const SYSTEM_RULES = [
   'Earlier messages in this conversation have already been handled: act only on the latest one, and never redo an earlier request. ' +
     'A question about something already done ("when will it be sent?") is answered by looking it up (reminders.list, calendar or tasks), not by creating, sending or calling again.',
   'A message to be sent later ("after 2 minutes", "at 5pm") is only a reminder with deliveryChannel "whatsapp": create it and do not also send the message now.',
+  'Circle holds the user\'s friends and groups. When a reminder, call, event or task is for a group, a team, several people or a Circle friend, ' +
+    'use circle.send once with their names (not reminders.create, calendar.create, tasks.create or calls for each person). ' +
+    'If circle.send says a single person is not a Circle friend, handle it through contacts and WhatsApp or a phone call instead. Never claim a person received something circle.send did not report.',
   'When you have gathered what you need and have nothing further to call, respond with a final plain-text answer and no further tool calls.',
 ].join(' ');
 
