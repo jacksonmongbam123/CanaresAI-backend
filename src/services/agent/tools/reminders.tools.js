@@ -15,6 +15,17 @@ async function whatsappDeliveryWarning(reminder) {
   return 'WARNING: WhatsApp will not deliver this unless they message your WhatsApp number first (within 24 hours before it is due). Tell the user this.';
 }
 
+/** The due time as the user would say it, not in UTC. */
+function localTime({ scheduledAtUtc, timezone }) {
+  const format = (timeZone) =>
+    new Date(scheduledAtUtc).toLocaleString('en-IN', { timeZone, weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  try {
+    return `${format(timezone || 'UTC')} (${timezone || 'UTC'})`;
+  } catch {
+    return `${format('UTC')} (UTC)`;
+  }
+}
+
 export function registerRemindersTools() {
   registerTool({
     name: 'reminders.list',
@@ -117,9 +128,9 @@ export function registerRemindersTools() {
       const repeat = result.recurrenceRule && result.recurrenceRule !== 'none' ? ` (repeats ${result.recurrenceRule})` : '';
       if (result.deliveryChannel === 'whatsapp') {
         const note = result.warning ? ` ${result.warning}` : '';
-        return `Created reminder "${result.title}" for ${result.scheduledAtUtc}${repeat} — will WhatsApp ${result.recipientName || 'the recipient'} at that time.${note}`;
+        return `Created reminder "${result.title}" for ${localTime(result)}${repeat} — will WhatsApp ${result.recipientName || 'the recipient'} at that time.${note}`;
       }
-      return `Created reminder "${result.title}" for ${result.scheduledAtUtc}${repeat}.`;
+      return `Created reminder "${result.title}" for ${localTime(result)}${repeat}.`;
     },
   });
 

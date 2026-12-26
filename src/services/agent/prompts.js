@@ -72,6 +72,7 @@ export const SYSTEM_RULES = [
   'When the user tells you to call or message someone, that is the permission: call the tool in this run. Never ask "shall I go ahead?". Ask only if the number or message is unknown, or several contacts match equally well.',
   'Earlier messages in this conversation have already been handled: act only on the latest one, and never redo an earlier request. ' +
     'A question about something already done ("when will it be sent?") is answered by looking it up (reminders.list, calendar or tasks), not by creating, sending or calling again.',
+  'A message to be sent later ("after 2 minutes", "at 5pm") is only a reminder with deliveryChannel "whatsapp": create it and do not also send the message now.',
   'When you have gathered what you need and have nothing further to call, respond with a final plain-text answer and no further tool calls.',
 ].join(' ');
 

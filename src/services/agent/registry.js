@@ -180,7 +180,12 @@ export function validateToolCall(name, rawArgs) {
   if (!tool) {
     return { ok: false, error: `Unknown tool "${name}"` };
   }
-  const parsed = tool.args.safeParse(rawArgs ?? {});
+  let parsed = tool.args.safeParse(rawArgs ?? {});
+  // Some models send null for every optional argument they are not using; that means "left out".
+  if (!parsed.success) {
+    const given = Object.fromEntries(Object.entries(rawArgs ?? {}).filter(([, value]) => value !== null));
+    parsed = tool.args.safeParse(given);
+  }
   if (!parsed.success) {
     return { ok: false, error: `Invalid arguments for "${name}": ${parsed.error.issues.map((i) => i.message).join('; ')}` };
   }
