@@ -258,6 +258,22 @@ async function removeMirroredReminder(userId, reminder) {
   }
 }
 
+async function findIdentical(userId, input) {
+  const due = new Date(input.scheduledAtUtc).getTime();
+  const channel = input.deliveryChannel === 'whatsapp' ? 'whatsapp' : 'self';
+  const title = (value) => String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const phone = (value) => String(value || '').replace(/\D/g, '');
+  const scheduled = await ReminderRepository.findMany({ userId, status: 'scheduled' });
+  return scheduled.find(
+    (r) =>
+      new Date(r.scheduledAtUtc).getTime() === due &&
+      (r.deliveryChannel || 'self') === channel &&
+      (channel === 'self' || phone(r.recipientPhoneNumber) === phone(input.recipientPhoneNumber)) &&
+      (r.recurrenceRule || 'none') === (input.recurrenceRule ?? 'none') &&
+      title(r.title) === title(input.title)
+  );
+}
+
 export const remindersService = {
   async parseNaturalLanguage(userId, text, timezoneOverride, requestId) {
     const user = await UserRepository.findById(userId);
@@ -305,6 +321,11 @@ export const remindersService = {
   },
 
   async create(userId, input) {
+    // The same reminder asked for twice (the assistant re-acting on an earlier
+    // message, or a double tap) must not ring or message anyone twice.
+    const existing = await findIdentical(userId, input);
+    if (existing) return { ...existing, mirroredToGoogle: Boolean(existing.googleEventId), mirrorError: null };
+
     await subscriptionsService.assertQuota(userId, 'reminder');
     const due = new Date(input.scheduledAtUtc);
     if (Number.isNaN(due.getTime())) {
