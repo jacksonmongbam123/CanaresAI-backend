@@ -435,7 +435,14 @@ export async function processRun(runId) {
     try {
       turn = await aiGateway.generateWithTools(
         { contents, tools: getToolDeclarations(), systemInstruction: buildSystemInstruction({ plan: run.plan, timezone: userTimezone }) },
-        { userId: String(run.userId), runId: String(run._id), operation: 'agent.turn', timeoutMs: Math.min(remainingMs, MODEL_TURN_TIMEOUT_MS) }
+        {
+          userId: String(run.userId),
+          runId: String(run._id),
+          operation: 'agent.turn',
+          timeoutMs: Math.min(remainingMs, MODEL_TURN_TIMEOUT_MS),
+          // Each step is its own model call, so long deliberation is paid for several times per task.
+          thinkingLevel: 'LOW',
+        }
       );
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err);

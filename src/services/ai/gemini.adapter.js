@@ -244,6 +244,9 @@ export const geminiAdapter = {
           ...(systemInstruction ? { systemInstruction } : {}),
           ...(tools?.length ? { tools: [{ functionDeclarations: tools }] } : {}),
           ...(toolConfig ? { toolConfig } : {}),
+          ...(options.thinkingLevel
+            ? { thinkingConfig: { thinkingLevel: mapThinkingLevel(options.thinkingLevel) } }
+            : {}),
         },
       });
       const response = await withTimeout(call, options.timeoutMs, 'Model turn timed out');
