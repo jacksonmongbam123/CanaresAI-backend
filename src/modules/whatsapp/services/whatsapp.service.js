@@ -184,6 +184,13 @@ async function applyStatusUpdate(update) {
   }
 }
 
+/** What to show in the chat for a template: the words filled into it, not its id. */
+function templateText(body, components) {
+  if (body?.trim()) return body.trim();
+  const filled = components && !Array.isArray(components) ? Object.values(components).join(' ').trim() : '';
+  return filled || 'Template message';
+}
+
 export const whatsappService = {
   status() {
     return {
@@ -241,7 +248,8 @@ export const whatsappService = {
 
     return {
       conversation: { ...conversation, withinWindow: isWithinCustomerWindow(conversation.lastInboundAt) },
-      messages,
+      // Messages saved before this showed the template's id instead of anything readable.
+      messages: messages.map((m) => (/^\[template: .+\]$/.test(m.body ?? '') ? { ...m, body: 'Template message' } : m)),
     };
   },
 
@@ -288,7 +296,7 @@ export const whatsappService = {
       customerPhone: phone,
       direction: 'outbound',
       type: useTemplate ? 'template' : 'text',
-      body: useTemplate ? `[template: ${templateName}]` : body.trim(),
+      body: useTemplate ? templateText(body, components) : body.trim(),
       status: 'queued',
     });
 
