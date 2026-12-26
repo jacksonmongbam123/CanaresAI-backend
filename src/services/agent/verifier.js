@@ -51,6 +51,8 @@ const TOOL_TO_CLAIM_KIND = {
   'ocr.extract': 'update',
   'notify.send_to_self': 'send',
   'circle.send': ['create', 'send'],
+  'contacts.send': ['create', 'send'],
+  'contacts.send_bulk': ['create', 'send'],
   'circle.add_friend': ['send', 'create'],
   'circle.respond_request': ['update', 'create'],
   'circle.create_group': 'create',

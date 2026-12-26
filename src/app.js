@@ -30,6 +30,7 @@ import personalCallsRoutes from './modules/personal-calls/personalCalls.routes.j
 import remindersRoutes from './modules/reminders/reminders.routes.js';
 import tasksRoutes from './modules/tasks/tasks.routes.js';
 import circleRoutes from './modules/circle/circle.routes.js';
+import broadcastsRoutes from './modules/broadcasts/broadcasts.routes.js';
 import razorpayWebhookRoutes from './modules/subscriptions/razorpayWebhook.routes.js';
 import smsRoutes from './modules/sms/sms.routes.js';
 import smsWebhookRoutes from './modules/sms/smsWebhook.routes.js';
@@ -135,6 +136,7 @@ export function createBackendApp() {
   app.use('/api/v1/reminders', remindersRoutes);
   app.use('/api/v1/tasks', tasksRoutes);
   app.use('/api/v1/circle', circleRoutes);
+  app.use('/api/v1/broadcasts', broadcastsRoutes);
   app.use('/api/v1/notes', notesRoutes);
   app.use('/api/v1/notifications', notificationsRoutes);
   app.use('/api/v1/whatsapp', whatsappRoutes);

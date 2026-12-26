@@ -7,6 +7,8 @@ import { remindersService } from '../modules/reminders/services/reminders.servic
 import { registerInProcessHandler } from '../queues/producers/job.producer.js';
 import { recoverStaleAgentRuns } from '../services/agent/recovery.js';
 import { logger } from '../utils/logger.js';
+import { broadcastsService } from '../modules/broadcasts/broadcasts.service.js';
+import { processBroadcastJob } from './broadcast.worker.js';
 import { processAgentJob } from './agent.worker.js';
 import { processCallAnalysisJob } from './call-analysis.worker.js';
 import { processCalendarSyncJob } from './calendar-sync.worker.js';
@@ -40,6 +42,7 @@ const WORKER_REGISTRY = [
   { queue: QUEUES.AGENT, concurrency: env.AGENT_MAX_CONCURRENT_RUNS, handler: processAgentJob },
   { queue: QUEUES.WHATSAPP_OUTBOUND, concurrency: 4, handler: processWhatsappOutboundJob },
   { queue: QUEUES.SCHEDULED_CALL, concurrency: 4, handler: processScheduledCallJob },
+  { queue: QUEUES.BROADCAST, concurrency: 1, handler: processBroadcastJob },
 ];
 
 export async function startWorkers() {
@@ -89,6 +92,11 @@ export async function startWorkers() {
   const rearmed = await personalCallsService.rebuildScheduledCallbacks();
   if (rearmed > 0) {
     logger.info('Re-armed pending missed-call callbacks from database', { count: rearmed });
+  }
+
+  const broadcasts = await broadcastsService.rebuild();
+  if (broadcasts > 0) {
+    logger.info('Re-queued sends to contacts from database', { count: broadcasts });
   }
 
   if (env.AGENT_ENABLED) {

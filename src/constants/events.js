@@ -11,6 +11,7 @@ export const QUEUES = {
   AGENT: 'agent-queue',
   WHATSAPP_OUTBOUND: 'whatsapp-outbound-queue',
   SCHEDULED_CALL: 'scheduled-call-queue',
+  BROADCAST: 'broadcast-queue',
 };
 
 export const SOCKET_EVENTS = {

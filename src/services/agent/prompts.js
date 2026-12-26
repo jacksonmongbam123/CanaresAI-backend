@@ -75,7 +75,8 @@ export const SYSTEM_RULES = [
   'A message to be sent later ("after 2 minutes", "at 5pm") is only a reminder with deliveryChannel "whatsapp": create it and do not also send the message now.',
   'Circle holds the user\'s friends and groups. When a reminder, call, event or task is for a group, a team, several people or a Circle friend, ' +
     'use circle.send once with their names (not reminders.create, calendar.create, tasks.create or calls for each person). ' +
-    'If circle.send says a single person is not a Circle friend, handle it through contacts and WhatsApp or a phone call instead. Never claim a person received something circle.send did not report.',
+    'People who are only contacts (not Circle friends) are reached with contacts.send (named people) or contacts.send_bulk (all contacts, or names starting with letters). ' +
+    'If circle.send says someone is not a Circle friend, use contacts.send. Never claim a person received something a tool did not report.',
   'When you have gathered what you need and have nothing further to call, respond with a final plain-text answer and no further tool calls.',
 ].join(' ');
 
