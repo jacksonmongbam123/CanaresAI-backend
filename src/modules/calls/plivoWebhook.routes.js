@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { AppError, ERROR_CODES } from '../../constants/errors.js';
 import { webhookRateLimiter } from '../../middleware/rateLimit.js';
 import { PLIVO_VERIFIED, toPlivoXml, toTwilioPayload, verifyPlivoSignature } from '../../services/telephony/plivo.adapter.js';
+import { CallRepository } from './calls.repository.js';
 import { callsService } from './services/calls.service.js';
 
 const router = Router();
@@ -17,6 +18,12 @@ function handle(method) {
         signature: req.header('x-plivo-signature-v3') || req.header('x-plivo-signature-ma-v3'),
       });
       if (!valid) throw new AppError(401, ERROR_CODES.WEBHOOK_VERIFICATION_FAILED, 'Invalid Plivo webhook signature');
+
+      // A call we placed is filed under Plivo's request id until Plivo names the call itself.
+      const { RequestUUID, CallUUID } = req.body || {};
+      if (RequestUUID && CallUUID && RequestUUID !== CallUUID) {
+        await CallRepository.updateOne({ providerCallId: RequestUUID, direction: 'outbound' }, { providerCallId: CallUUID });
+      }
 
       const result = await callsService[method]({
         url,

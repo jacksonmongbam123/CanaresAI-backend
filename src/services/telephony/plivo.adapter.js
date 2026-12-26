@@ -5,9 +5,51 @@
  */
 import crypto from 'crypto';
 import { env } from '../../../config/env.js';
+import { AppError, ERROR_CODES } from '../../constants/errors.js';
+import { logger } from '../../utils/logger.js';
 
 /** Marks a request whose Plivo signature was already checked. HTTP headers can only be strings. */
 export const PLIVO_VERIFIED = Symbol('plivo-verified');
+
+/** Placing calls from the Plivo number. */
+export const plivoRestAdapter = {
+  isConfigured() {
+    return Boolean(env.PLIVO_AUTH_ID && env.PLIVO_AUTH_TOKEN && env.PLIVO_PHONE_NUMBER);
+  },
+
+  /** An Indian Plivo number is for calls within India; anyone abroad is rung through Twilio. */
+  canCall(to) {
+    if (!this.isConfigured()) return false;
+    return !env.PLIVO_PHONE_NUMBER.startsWith('+91') || String(to).startsWith('+91');
+  },
+
+  async createCall({ to, from, url, statusCallback }) {
+    const res = await fetch(`https://api.plivo.com/v1/Account/${env.PLIVO_AUTH_ID}/Call/`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${env.PLIVO_AUTH_ID}:${env.PLIVO_AUTH_TOKEN}`).toString('base64')}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: from.replace('+', ''),
+        to: to.replace('+', ''),
+        answer_url: url,
+        answer_method: 'POST',
+        hangup_url: statusCallback,
+        hangup_method: 'POST',
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const payload = await res.json().catch(() => null);
+    if (!res.ok) {
+      const message = payload?.error || `Plivo request failed with HTTP ${res.status}`;
+      logger.warn('Plivo rejected a call', { status: res.status, plivoMessage: message });
+      throw new AppError(502, ERROR_CODES.MESSAGING_PROVIDER_ERROR, `Plivo: ${message}`);
+    }
+    const id = payload.request_uuid;
+    return { sid: Array.isArray(id) ? id[0] : id, status: 'queued' };
+  },
+};
 
 /** V3 signature, built the same way as Plivo's own SDK builds it for a POST. */
 export function plivoSignature({ url, params, nonce, authToken }) {
@@ -36,6 +78,9 @@ export function toTwilioPayload(body = {}) {
   return {
     ...body,
     CallSid: body.CallUUID,
+    // Plivo's words for a call nobody picked up.
+    ...(body.CallStatus === 'timeout' ? { CallStatus: 'no-answer' } : {}),
+    ...(body.CallStatus === 'cancel' ? { CallStatus: 'canceled' } : {}),
     From: e164(body.From),
     To: e164(body.To),
     ...(body.ForwardedFrom ? { ForwardedFrom: e164(body.ForwardedFrom) } : {}),

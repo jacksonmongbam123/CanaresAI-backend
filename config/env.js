@@ -129,8 +129,16 @@ const envSchema = z.object({
   // paid Polly voice. Naming the voice keeps that choice (and its cost) explicit.
   TELEPHONY_VOICE: z.string().trim().default('Polly.Aditi'),
   // Indian number for forwarded calls. Calls out and WhatsApp stay on Twilio.
+  PLIVO_AUTH_ID: optionalString,
   PLIVO_AUTH_TOKEN: optionalString,
-  PLIVO_PHONE_NUMBER: optionalString,
+  // Stored with the + whichever way it was pasted: incoming calls are matched against it.
+  PLIVO_PHONE_NUMBER: z
+    .string()
+    .optional()
+    .transform((v) => {
+      const digits = (v ?? '').replace(/[^0-9]/g, '');
+      return digits ? `+${digits}` : undefined;
+    }),
   PLIVO_VOICE: z.string().trim().default('Polly.Aditi'),
   TELEPHONY_LANGUAGE: z.string().trim().default('en-IN'),
   GOOGLE_OAUTH_CLIENT_ID: optionalString,

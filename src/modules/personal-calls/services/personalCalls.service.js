@@ -5,6 +5,7 @@ import { QUEUES } from '../../../constants/events.js';
 import { cancelScheduledJob, enqueueJob } from '../../../queues/producers/job.producer.js';
 import { notificationService } from '../../../services/email/notification.service.js';
 import { twilioRestAdapter } from '../../../services/telephony/twilioRest.adapter.js';
+import { plivoRestAdapter } from '../../../services/telephony/plivo.adapter.js';
 import { sha256 } from '../../../utils/crypto.js';
 import { logger } from '../../../utils/logger.js';
 import {
@@ -60,6 +61,13 @@ function assistantNumberFor(settings) {
   return env.PLIVO_PHONE_NUMBER || settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER || null;
 }
 
+/** The number call-backs are placed from, or null when nothing can place them. */
+function callbackNumberFor(settings) {
+  if (plivoRestAdapter.isConfigured()) return env.PLIVO_PHONE_NUMBER;
+  if (!twilioRestAdapter.isConfigured()) return null;
+  return settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER || null;
+}
+
 function publicSettings(settings) {
   return {
     personalCallBackupEnabled: Boolean(settings?.personalCallBackupEnabled),
@@ -113,10 +121,10 @@ export const personalCallsService = {
       settings: publicSettings(settings),
       phoneNumber: user?.phoneNumber ?? null,
       phoneVerified: Boolean(user?.phoneVerified),
-      // The number callers are rung back from, and the one to point the
-      // carrier's "forward when busy" at.
+      // The one to point the carrier's call forwarding at, and the one callers are rung back from.
       assistantNumber,
-      callingConfigured: twilioRestAdapter.isConfigured() && Boolean(assistantNumber),
+      callbackNumber: callbackNumberFor(settings),
+      callingConfigured: Boolean(callbackNumberFor(settings)),
       device: device
         ? {
             label: device.label ?? null,
@@ -266,12 +274,14 @@ export const personalCallsService = {
     if (Date.now() - new Date(event.occurredAt).getTime() > STALE_REPORT_MS) return no('reported_late');
 
     const assistantNumber = assistantNumberFor(settings);
-    if (!twilioRestAdapter.isConfigured() || !assistantNumber) return no('calling_not_configured');
+    const callbackNumber = callbackNumberFor(settings);
+    if (!callbackNumber) return no('calling_not_configured');
 
     const user = await UserRepository.findById(userId);
     if (
       isSamePhoneNumber(event.phoneNumber, user?.phoneNumber) ||
-      isSamePhoneNumber(event.phoneNumber, assistantNumber)
+      isSamePhoneNumber(event.phoneNumber, assistantNumber) ||
+      isSamePhoneNumber(event.phoneNumber, callbackNumber)
     ) {
       return no('own_number');
     }
