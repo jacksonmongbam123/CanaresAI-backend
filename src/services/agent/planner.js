@@ -36,6 +36,11 @@ const planSchema = {
   required: ['multiStep', 'steps'],
 };
 
+export function needsPlan(goal) {
+  const text = String(goal || '');
+  return text.length > 160 || /\b(then|after that|afterwards|first|research|compare|plan)\b/i.test(text);
+}
+
 /**
  * Cheap, conditional planning call (report section 4.3 item 3). A failure
  * here must never block the run — the orchestrator loop works fine without
@@ -44,6 +49,9 @@ const planSchema = {
  * non-critical structured calls.
  */
 export async function planGoal(goal, { userId, requestId, runId, earlier } = {}) {
+  // A plan is only a hint. For an everyday one-line request it costs a whole extra
+  // model call, in time and in quota, before anything starts.
+  if (!needsPlan(goal)) return { multiStep: false, steps: [] };
   try {
     const res = await aiGateway.generateStructuredOutput(
       planSchema,

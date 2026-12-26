@@ -3,7 +3,7 @@ import { AppError, ERROR_CODES } from '../../constants/errors.js';
 import { UsageLogRepository } from '../../modules/subscriptions/subscriptions.repository.js';
 import { subscriptionsService } from '../../modules/subscriptions/services/subscriptions.service.js';
 import { logger } from '../../utils/logger.js';
-import { geminiAdapter, isAuthAiError, isRetryableAiError } from './gemini.adapter.js';
+import { geminiAdapter, isAuthAiError, isQuotaExhaustedError, isRetryableAiError } from './gemini.adapter.js';
 import { groqAdapter } from './groq.adapter.js';
 
 /**
@@ -126,7 +126,8 @@ async function withTurnFallback(operation, options, call) {
   } catch (err) {
     if (!(isRetryableAiError(err) || isAuthAiError(err))) throw err;
     const message = err instanceof Error ? err.message : String(err);
-    if (/timed out/i.test(message)) slowUntil.set(first.name, Date.now() + turnLimits.cooldownMs);
+    // Out of quota or hung: the following turns ask the other provider first.
+    if (/timed out/i.test(message) || isQuotaExhaustedError(err)) slowUntil.set(first.name, Date.now() + turnLimits.cooldownMs);
     logger.warn('AI provider call failed, falling back to the other provider', {
       operation,
       provider: first.name,
@@ -264,9 +265,14 @@ export const aiGateway = {
       await subscriptionsService.assertQuota(options.userId, 'ai_tokens');
     }
     const operation = options.operation || 'agent.turn';
-    const res = await withTurnFallback(operation, options, (adapter, attempt) =>
-      adapter.generateWithTools(input, attempt)
-    );
+    let res;
+    try {
+      res = await withTurnFallback(operation, options, (adapter, attempt) => adapter.generateWithTools(input, attempt));
+    } catch (err) {
+      if (!isQuotaExhaustedError(err)) throw err;
+      logger.warn('AI quota exhausted', { operation, error: err.message });
+      throw new AppError(429, ERROR_CODES.AI_PROVIDER_ERROR, 'The AI usage limit has been reached. Please try again later.');
+    }
     await recordUsage(res, operation, options);
     return res;
   },

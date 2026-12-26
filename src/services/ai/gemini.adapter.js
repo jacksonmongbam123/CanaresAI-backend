@@ -66,7 +66,7 @@ function rotateKey() {
  * is treated separately from isRetryableAiError below and triggers a key
  * switch instead of a same-key retry.
  */
-function isQuotaExhaustedError(err) {
+export function isQuotaExhaustedError(err) {
   const status = err?.status ?? err?.code ?? err?.response?.status;
   if (status === 429) return true;
   const msg = String(err?.message ?? err ?? '').toLowerCase();
@@ -141,7 +141,8 @@ async function withRetry(operation, fn) {
       }
 
       backoffAttempt += 1;
-      if (backoffAttempt >= RETRY_ATTEMPTS || !isRetryableAiError(err)) throw err;
+      // A used-up quota does not come back in a second: hand over to the other provider now.
+      if (backoffAttempt >= RETRY_ATTEMPTS || !isRetryableAiError(err) || isQuotaExhaustedError(err)) throw err;
       const wait = retryDelayMs(backoffAttempt);
       logger.warn('Gemini call failed, retrying', {
         operation,

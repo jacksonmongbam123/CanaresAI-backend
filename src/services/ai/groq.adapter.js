@@ -74,6 +74,8 @@ async function withRetry(operation, fn) {
     } catch (err) {
       lastErr = err;
       if (attempt === RETRY_ATTEMPTS || !isRetryableAiError(err)) throw err;
+      // A long "try again in" is a used-up limit: fail now so the other provider can answer.
+      if ((groqRetryAfterMs(err) ?? 0) > 5000) throw err;
       const wait = groqRetryAfterMs(err) ?? retryDelayMs(attempt);
       logger.warn('Groq call failed, retrying', {
         operation,
