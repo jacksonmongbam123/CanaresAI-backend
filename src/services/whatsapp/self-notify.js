@@ -10,6 +10,8 @@ const KIND_LABEL = {
   insurance: 'Insurance premium due',
   utility: 'Bill due',
   event: 'Upcoming event',
+  friend: 'Friend request',
+  task: 'New task',
   general: 'Reminder',
 };
 
@@ -43,7 +45,7 @@ export async function sendOwnerWhatsapp(userId, { kind, title, at, timezone }) {
     if (prefs?.whatsappEnabled === false) return false;
 
     // Template variables may not contain line breaks.
-    const text = `${KIND_LABEL[kind] ?? KIND_LABEL.general}: ${title} (${formatWhen(at, timezone)})`.replace(/\s+/g, ' ');
+    const text = `${KIND_LABEL[kind] ?? KIND_LABEL.general}: ${title}${at ? ` (${formatWhen(at, timezone)})` : ''}`.replace(/\s+/g, ' ');
     const to = toDialablePhoneNumber(user.phoneNumber);
     const contentSid = env.TWILIO_WHATSAPP_REMINDER_CONTENT_SID;
     if (contentSid) await adapter.sendTemplate(to, contentSid, undefined, { 1: text });
