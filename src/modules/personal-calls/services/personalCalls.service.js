@@ -25,11 +25,12 @@ import { PersonalCallDeviceRepository, PersonalCallEventRepository } from '../pe
  * "Cover my own number": the user keeps taking calls on their own SIM, and the
  * assistant steps in only for the ones they decline or do not answer.
  *
- *   Declined  -> the caller should get the assistant straight away. Where the
- *                carrier diverts a rejected call (call forwarding "when busy"
- *                pointed at the assistant's number), that already happens on
- *                the same call, through the ordinary inbound webhook. Where it
- *                does not, the assistant rings the caller back seconds later.
+ *   Declined  -> the caller should get the assistant straight away. With a
+ *                Plivo Indian number, the carrier diverts the rejected call
+ *                to it (call forwarding "when busy") and the ordinary inbound
+ *                webhook answers on the same call; nobody is rung back.
+ *                Without one the number cannot be diverted to, so the
+ *                assistant rings the caller back seconds later.
  *   No answer -> the assistant rings the caller back after a delay the user
  *                chooses (two minutes by default), leaving the user time to
  *                return the call themselves first.
@@ -59,6 +60,14 @@ const jobIdFor = (eventId) => `personal-callback-${eventId}`;
 function assistantNumberFor(settings) {
   // The number the user forwards their missed and declined calls to.
   return env.PLIVO_PHONE_NUMBER || settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER || null;
+}
+
+/**
+ * True when declined calls are to be diverted to the assistant: there is a
+ * Plivo Indian number, which Indian mobile networks can forward to.
+ */
+function forwardsDeclinedCalls() {
+  return plivoRestAdapter.isConfigured() && env.PLIVO_PHONE_NUMBER.startsWith('+91');
 }
 
 /** The number call-backs are placed from, or null when nothing can place them. */
@@ -125,6 +134,7 @@ export const personalCallsService = {
       assistantNumber,
       callbackNumber: callbackNumberFor(settings),
       callingConfigured: Boolean(callbackNumberFor(settings)),
+      declinedForwarded: forwardsDeclinedCalls(),
       device: device
         ? {
             label: device.label ?? null,
@@ -269,6 +279,7 @@ export const personalCallsService = {
 
     if (!prefs.personalCallBackupEnabled) return no('backup_off');
     if (event.type === 'missed' && !prefs.missedCallbackEnabled) return no('missed_callback_off');
+    if (event.type === 'declined' && forwardsDeclinedCalls()) return no('declined_forwarded');
     if (event.type === 'declined' && !prefs.declinedCallbackEnabled) return no('declined_callback_off');
     if (!event.phoneNumber) return no('no_caller_id');
     if (Date.now() - new Date(event.occurredAt).getTime() > STALE_REPORT_MS) return no('reported_late');
@@ -351,6 +362,8 @@ export const personalCallsService = {
     try {
       const settings = await CallSettingsRepository.findOne({ userId });
       if (!settings?.personalCallBackupEnabled) return void (await skip('backup_off'));
+      // Scheduled before the Indian number was added.
+      if (event.type === 'declined' && forwardsDeclinedCalls()) return void (await skip('declined_forwarded'));
 
       // Did the caller reach the assistant some other way in the meantime?
       // An inbound call from them is the carrier having diverted the declined
