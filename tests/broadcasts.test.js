@@ -80,5 +80,13 @@ describe('send to contacts', () => {
     assert.equal(all.status, 'awaiting_approval');
     const { broadcasts } = (await h.api('GET', '/broadcasts', { token: user.token })).data;
     assert.deepEqual(broadcasts.map((b) => b.total), [2]);
+
+    const at = new Date(Date.now() + 3_600_000).toISOString();
+    await ask('contacts.send', { to: ['Asha'], kind: 'note', message: 'Later', via: ['whatsapp'], at });
+    const waiting = (await h.api('GET', '/broadcasts', { token: user.token })).data.broadcasts.find((b) => b.status === 'scheduled');
+    assert.equal((await ask('contacts.send_history', {})).status, 'completed');
+    assert.equal((await ask('contacts.cancel_send', { id: waiting.id })).status, 'completed');
+    const after = (await h.api('GET', '/broadcasts', { token: user.token })).data.broadcasts.find((b) => b.id === waiting.id);
+    assert.equal(after.status, 'cancelled');
   });
 });

@@ -82,4 +82,41 @@ export function registerContactsSendTools() {
     },
     summarize,
   });
+
+  registerTool({
+    name: 'contacts.send_history',
+    specialist: 'communication',
+    description:
+      'The last sends to contacts with their id, status and how many were delivered or failed. Use it when the user asks whether ' +
+      'a message or call reached people, or before cancelling a waiting send.',
+    risk: 'read',
+    idempotent: true,
+    args: z.object({}),
+    async handler(ctx) {
+      return broadcastsService.list(ctx.userId);
+    },
+    summarize(rows) {
+      if (!rows.length) return 'Nothing has been sent to contacts yet.';
+      const b = rows[0];
+      const parts = [
+        b.whatsapp && `WhatsApp ${b.whatsapp.sent} sent, ${b.whatsapp.failed} failed`,
+        b.call && `calls ${b.call.sent} placed, ${b.call.failed} failed`,
+      ].filter(Boolean);
+      return `${rows.length} recent send(s). Latest "${b.message}": ${b.status}, ${b.total} contact(s), ${parts.join(', ')}.`;
+    },
+  });
+
+  registerTool({
+    name: 'contacts.cancel_send',
+    specialist: 'communication',
+    description: 'Cancel a send to contacts that is still waiting for its time. Get the id from contacts.send_history.',
+    risk: 'write',
+    args: z.object({ id: z.string().min(1) }),
+    async handler(ctx, args) {
+      return broadcastsService.cancel(ctx.userId, args.id);
+    },
+    summarize(b) {
+      return `Cancelled the send "${b.message}" to ${b.total} contact(s).`;
+    },
+  });
 }
