@@ -27,12 +27,12 @@ export function registerWhatsappTools() {
     name: 'whatsapp.list_conversations',
     specialist: 'communication',
     description:
-      "List the business's WhatsApp conversations (contact name if known, phone number, whether the 24-hour reply window is currently open, and the last message preview). Use this to look up a contact's phone number before sending, and to check whether free-text is allowed right now. If the person the user named isn't in this list (or has no prior conversation), fall back to contacts.list to resolve the name to a phone number.",
+      "List the user's own WhatsApp conversations (contact name if known, phone number, whether the 24-hour reply window is currently open, and the last message preview). Use this to look up a contact's phone number before sending, and to check whether free-text is allowed right now. If the person the user named isn't in this list (or has no prior conversation), fall back to contacts.list to resolve the name to a phone number.",
     risk: 'read',
     idempotent: true,
     args: z.object({}),
-    async handler() {
-      const conversations = await whatsappService.listConversations();
+    async handler(ctx) {
+      const conversations = await whatsappService.listConversations(ctx.userId);
       return conversations.map((c) => ({
         phone: c.customerPhone,
         name: c.customerName || null,

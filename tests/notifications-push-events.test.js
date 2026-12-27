@@ -237,8 +237,11 @@ describe('push notification delivery', () => {
 });
 
 describe('new WhatsApp message notifies staff', () => {
-  it('an inbound message on the shared inbox notifies active users', async () => {
+  it('an inbound message nobody asked for notifies the number’s owner', async () => {
     const user = await h.newUser();
+    // Nobody has written to this number yet, so it belongs to the number's owner.
+    const { env } = await import('../config/env.js');
+    env.WHATSAPP_OWNER_EMAIL = user.email;
     const phone = '15559990001';
 
     await inboundWhatsappWebhook({ from: phone, body: 'Hi, do you have stock of the QUICKAIR 2-inch elbow?' });

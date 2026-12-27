@@ -193,6 +193,9 @@ describe('whatsapp agent bridge: text', () => {
     // No agent run exists for anyone from this message (nothing to look up by
     // user, since it's unlinked) — instead it must land in the shared inbox.
     const admin = await h.newUser();
+    // Nobody has written to this number yet, so it belongs to the number's owner.
+    const { env } = await import('../config/env.js');
+    env.WHATSAPP_OWNER_EMAIL = admin.email;
     const conversations = await h.api('GET', '/whatsapp/conversations', { token: admin.token });
     assert.ok(conversations.data.conversations.some((c) => c.customerPhone === phone));
   });
@@ -335,6 +338,9 @@ describe('agent tool: whatsapp.send_message / whatsapp.list_conversations', () =
     await inboundWebhook(textMessage({ from: contactPhone, body: 'Hi, is the quotation ready?' }));
 
     const user = await h.newUser();
+    // Nobody has written to this number yet, so it belongs to the number's owner.
+    const { env } = await import('../config/env.js');
+    env.WHATSAPP_OWNER_EMAIL = user.email;
     // The webhook controller acks Meta immediately and files the message in
     // the background (whatsapp.controller.js fires handleWebhook without
     // awaiting it), so the conversation may not exist the instant the HTTP

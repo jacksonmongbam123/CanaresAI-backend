@@ -44,17 +44,67 @@ function normalisePhone(value) {
 }
 
 /**
- * The WhatsApp inbox is shared.
+ * One WhatsApp number, private chats.
  *
- * There is one business number, so there is one set of customer
- * conversations and every signed-in account sees all of them, the way a
- * shared support inbox works. Outbound messages still record which account
- * sent them, so a reply can be attributed, but nothing is hidden from a
- * colleague.
- *
- * Deliberately unlike notes and the assistant thread, which are one
- * person's own and stay private to them.
+ * Every account sends from the same number, but sees only its own side of it:
+ * the messages it sent, and the replies that came back after them. A reply (or
+ * an automatic answer) belongs to whoever last wrote to that number before it.
+ * A message from someone nobody has written to yet goes to the account that
+ * runs the number, so a new enquiry is not lost.
  */
+const HISTORY_LIMIT = 5000;
+
+/** WHATSAPP_OWNER_EMAIL if set, otherwise the first administrator. */
+async function numberOwnerId() {
+  const email = env.WHATSAPP_OWNER_EMAIL?.trim().toLowerCase();
+  const owner =
+    (email ? await UserRepository.findOne({ email }) : null) ??
+    (await UserRepository.findMany({ role: { $in: ['admin', 'super_admin'] } }, { sort: { createdAt: 1 }, limit: 1 }))[0];
+  return owner ? String(owner._id) : null;
+}
+
+/** Each message of one chat (oldest first) with the account it belongs to. */
+function attribute(messages, fallbackUserId) {
+  let lastSender = null;
+  return messages.map((message) => {
+    const sender = message.ownerUserId ? String(message.ownerUserId) : null;
+    // A send that never left does not claim the replies that follow.
+    if (sender && message.status !== 'failed') lastSender = sender;
+    return { message, userId: sender ?? lastSender ?? fallbackUserId };
+  });
+}
+
+async function historyOf(phones) {
+  const newestFirst = await WhatsappMessageRepository.findMany(
+    { customerPhone: { $in: phones } },
+    { sort: { createdAt: -1 }, limit: HISTORY_LIMIT }
+  );
+  const byPhone = new Map(phones.map((phone) => [phone, []]));
+  for (const message of newestFirst.reverse()) byPhone.get(message.customerPhone)?.push(message);
+  return byPhone;
+}
+
+/** One chat as `userId` may see it, or null when none of it is theirs. */
+async function chatFor(userId, customerPhone) {
+  const conversation = await WhatsappConversationRepository.findOne({ customerPhone });
+  if (!conversation) return null;
+  const all = (await historyOf([customerPhone])).get(customerPhone);
+  const owner = await numberOwnerId();
+  const mine = attribute(all, owner)
+    .filter((entry) => entry.userId === String(userId))
+    .map((entry) => entry.message);
+  // A thread with no messages at all belongs to the number's owner.
+  if (!mine.length && !(all.length === 0 && owner === String(userId))) return null;
+  return { conversation, all, mine };
+}
+
+/** How many of this person's incoming messages are still unopened. */
+function unreadFor(conversation, all, mine) {
+  const count = conversation.unreadCount ?? 0;
+  if (!count) return 0;
+  const newest = new Set(all.filter((m) => m.direction === 'inbound').slice(-count));
+  return mine.filter((m) => newest.has(m)).length;
+}
 
 /**
  * One thread per customer number, shared by everyone. `provider` only ever
@@ -117,36 +167,25 @@ async function draftReply(conversation, history, requestId) {
 }
 
 /**
- * The shared customer inbox has no real "owner" per conversation in practice
- * (see WhatsappConversation.ownerUserId's doc comment — nothing ever sets it
- * on inbound traffic), so every active staff account gets notified of a new
- * message, the same way any of them can already open the WhatsApp tab and
- * see it. A failure here must never fail the webhook itself — Meta only
- * cares that the delivery was acknowledged.
+ * Tells the one account the reply belongs to. A failure here must never fail
+ * the webhook itself: Meta only cares that the delivery was acknowledged.
  */
 async function notifyNewInboundMessage(conversation, phone, incoming) {
   try {
-    const staff = await UserRepository.findMany({ status: 'active' });
-    const title = conversation.customerName
-      ? `WhatsApp: ${conversation.customerName}`
-      : `WhatsApp: ${phone}`;
-    const body = preview(incoming.body ?? `[${incoming.type}]`);
-    await Promise.all(
-      staff.map((user) =>
-        notificationService.dispatch({
-          userId: String(user._id),
-          type: 'system',
-          title,
-          body,
-          // One notification per message per person, not per recipient list —
-          // Meta's own waMessageId is already the right dedup key.
-          idempotencyKey: `wa-inbound:${incoming.waMessageId ?? conversation._id}:${user._id}`,
-          metadata: { conversationId: String(conversation._id), customerPhone: phone },
-        })
-      )
-    );
+    const all = (await historyOf([phone])).get(phone);
+    const userId = attribute(all, await numberOwnerId()).at(-1)?.userId;
+    if (!userId) return;
+    await notificationService.dispatch({
+      userId,
+      type: 'system',
+      title: conversation.customerName ? `WhatsApp: ${conversation.customerName}` : `WhatsApp: ${phone}`,
+      body: preview(incoming.body ?? `[${incoming.type}]`),
+      // Meta's own waMessageId is already the right dedup key.
+      idempotencyKey: `wa-inbound:${incoming.waMessageId ?? conversation._id}:${userId}`,
+      metadata: { conversationId: String(conversation._id), customerPhone: phone },
+    });
   } catch (err) {
-    logger.warn('Failed to notify staff of inbound WhatsApp message', {
+    logger.warn('Failed to notify of inbound WhatsApp message', {
       error: err instanceof Error ? err.message : String(err),
     });
   }
@@ -205,51 +244,82 @@ export const whatsappService = {
     };
   },
 
-  async listConversations() {
-    // A message can arrive before anyone has registered — on a fresh
-    // deployment, or before the owner account is created — and is stored
-    // unowned. The owner opening the inbox adopts whatever is waiting, so
-    // nothing stays invisible until the next restart.
-    const conversations = await WhatsappConversationRepository.findMany(
-      {},
-      { sort: { updatedAt: -1 }, limit: 100 }
-    );
-    return conversations.map((c) => ({
-      ...c,
-      // The frontend needs this to know whether free-form text is allowed.
-      withinWindow: isWithinCustomerWindow(c.lastInboundAt),
-    }));
+  async listConversations(userId) {
+    const owner = await numberOwnerId();
+    let conversations;
+    if (owner === String(userId)) {
+      conversations = await WhatsappConversationRepository.findMany({}, { sort: { updatedAt: -1 }, limit: 200 });
+    } else {
+      const sent = await WhatsappMessageRepository.findMany(
+        { ownerUserId: userId },
+        { sort: { createdAt: -1 }, limit: HISTORY_LIMIT }
+      );
+      const phones = [...new Set(sent.map((m) => m.customerPhone))];
+      conversations = phones.length
+        ? await WhatsappConversationRepository.findMany({ customerPhone: { $in: phones } })
+        : [];
+    }
+    const histories = await historyOf(conversations.map((c) => c.customerPhone));
+
+    const visible = [];
+    for (const conversation of conversations) {
+      const all = histories.get(conversation.customerPhone);
+      const mine = attribute(all, owner)
+        .filter((entry) => entry.userId === String(userId))
+        .map((entry) => entry.message);
+      if (!mine.length) continue;
+      const last = mine.at(-1);
+      const lastOf = (direction) => mine.filter((m) => m.direction === direction).at(-1)?.createdAt ?? null;
+      visible.push({
+        ...conversation,
+        // Everything shown about the chat comes from this person's own messages.
+        lastMessagePreview: preview(last.body),
+        lastInboundAt: lastOf('inbound'),
+        lastOutboundAt: lastOf('outbound'),
+        updatedAt: last.createdAt,
+        unreadCount: unreadFor(conversation, all, mine),
+        // Meta's window is a fact about the number, whoever it last wrote to.
+        withinWindow: isWithinCustomerWindow(conversation.lastInboundAt),
+      });
+    }
+    return visible.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).slice(0, 100);
   },
 
   /**
-   * Removes a thread and its messages from this inbox. Nothing is recalled from the
-   * other phone, and their next message starts the thread again.
+   * Removes this person's part of a chat. Other accounts' messages with the same
+   * number stay, and nothing is recalled from the other phone.
    */
-  async deleteConversation(customerPhone) {
+  async deleteConversation(userId, customerPhone) {
     const phone = normalisePhone(customerPhone);
-    const conversation = await WhatsappConversationRepository.findOne({ customerPhone: phone });
-    if (!conversation) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Conversation not found');
-    await WhatsappMessageRepository.deleteMany({ customerPhone: phone });
-    await WhatsappConversationRepository.deleteOne({ _id: conversation._id });
+    const chat = await chatFor(userId, phone);
+    if (!chat) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Conversation not found');
+    if (chat.mine.length === chat.all.length) {
+      await WhatsappMessageRepository.deleteMany({ customerPhone: phone });
+      await WhatsappConversationRepository.deleteOne({ _id: chat.conversation._id });
+    } else {
+      await WhatsappMessageRepository.deleteMany({ _id: { $in: chat.mine.map((m) => m._id) } });
+    }
     return { deleted: true };
   },
 
-  async listMessages(customerPhone) {
+  async listMessages(userId, customerPhone) {
     const phone = normalisePhone(customerPhone);
-    const conversation = await WhatsappConversationRepository.findOne({ customerPhone: phone });
-    if (!conversation) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Conversation not found');
+    const chat = await chatFor(userId, phone);
+    if (!chat) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Conversation not found');
+    const { conversation, all, mine } = chat;
 
-    const messages = await WhatsappMessageRepository.findMany(
-      { customerPhone: phone },
-      { sort: { createdAt: 1 }, limit: 200 }
-    );
-
-    await WhatsappConversationRepository.updateOne({ _id: conversation._id }, { unreadCount: 0 });
+    // Opening it only clears the badge if the newest incoming message is theirs.
+    const newestInbound = all.filter((m) => m.direction === 'inbound').at(-1);
+    if (newestInbound && mine.includes(newestInbound)) {
+      await WhatsappConversationRepository.updateOne({ _id: conversation._id }, { unreadCount: 0 });
+    }
 
     return {
       conversation: { ...conversation, withinWindow: isWithinCustomerWindow(conversation.lastInboundAt) },
       // Messages saved before this showed the template's id instead of anything readable.
-      messages: messages.map((m) => (/^\[template: .+\]$/.test(m.body ?? '') ? { ...m, body: 'Template message' } : m)),
+      messages: mine
+        .slice(-200)
+        .map((m) => (/^\[template: .+\]$/.test(m.body ?? '') ? { ...m, body: 'Template message' } : m)),
     };
   },
 
@@ -290,7 +360,7 @@ export const whatsappService = {
     const adapter = getWhatsappAdapter(forceProvider ? provider : (existing?.provider ?? conversation.provider ?? provider));
 
     const record = await WhatsappMessageRepository.create({
-      // Who sent it, for attribution; it does not restrict who can read it.
+      // Whose chat this is: only this account sees it and the replies to it.
       ownerUserId: userId,
       conversationId: conversation._id,
       customerPhone: phone,
