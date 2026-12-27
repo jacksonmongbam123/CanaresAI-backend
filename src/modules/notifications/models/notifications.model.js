@@ -54,7 +54,9 @@ const notificationPreferenceSchema = new Schema(
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
     inAppEnabled: { type: Boolean, default: true },
     emailEnabled: { type: Boolean, default: true },
-    pushEnabled: { type: Boolean, default: false },
+    pushEnabled: { type: Boolean, default: true },
+    // Set only when the person switches push off themselves.
+    pushOptedOut: { type: Boolean, default: false },
     // Per-category push toggles. Default true so an existing pushEnabled
     // user keeps getting everything they already get today — these only
     // narrow, on request, what pushEnabled already turned on.

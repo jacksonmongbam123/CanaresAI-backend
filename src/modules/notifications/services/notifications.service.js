@@ -30,7 +30,8 @@ export const notificationsService = {
         userId,
         inAppEnabled: true,
         emailEnabled: true,
-        pushEnabled: false,
+        pushEnabled: true,
+        pushOptedOut: false,
         reminderEnabled: true,
         calendarEnabled: true,
         callEnabled: true,
@@ -44,12 +45,18 @@ export const notificationsService = {
         morningBriefingLastSentDate: null,
       });
     }
+    // Push is on unless the person switched it off. Accounts created when the
+    // default was "off" are turned on here; an explicit "off" is left alone.
+    if (!prefs.pushEnabled && !prefs.pushOptedOut) {
+      prefs = await NotificationPreferenceRepository.updateOne({ userId }, { pushEnabled: true });
+    }
     return prefs;
   },
 
   async updatePreferences(userId, data) {
     await this.getPreferences(userId);
-    return NotificationPreferenceRepository.updateOne({ userId }, data);
+    const changes = data.pushEnabled === undefined ? data : { ...data, pushOptedOut: !data.pushEnabled };
+    return NotificationPreferenceRepository.updateOne({ userId }, changes);
   },
 
   /**
@@ -57,10 +64,8 @@ export const notificationsService = {
    * model's own comment on why `token`, not `{ userId, token }`, is the unique
    * key) — so this is an upsert-by-token, not a plain insert.
    *
-   * Registering a token is the user granting the OS permission prompt, which
-   * is itself the opt-in gesture, so this also turns pushEnabled on for them
-   * rather than leaving the toggle to default-false and the permission they
-   * just granted to silently do nothing.
+   * The app re-registers on every launch, so this must not change the push
+   * switch: someone who turned it off has to stay off.
    */
   async registerPushToken(userId, { token, platform }) {
     const existing = await DevicePushTokenRepository.findOne({ token });
@@ -72,7 +77,6 @@ export const notificationsService = {
       : await DevicePushTokenRepository.create({ userId, token, platform: platform ?? 'android' });
 
     await this.getPreferences(userId);
-    await NotificationPreferenceRepository.updateOne({ userId }, { pushEnabled: true });
 
     return record;
   },

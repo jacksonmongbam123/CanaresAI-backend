@@ -110,7 +110,7 @@ async function provisionNewUserDefaults(user, { emailEnabled }) {
     userId: String(user._id),
     inAppEnabled: true,
     emailEnabled,
-    pushEnabled: false,
+    pushEnabled: true,
     quietHoursStart: null,
     quietHoursEnd: null,
   });

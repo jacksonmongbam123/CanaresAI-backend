@@ -112,11 +112,22 @@ after(async () => {
 });
 
 describe('push notification delivery', () => {
-  it('registering a device token turns pushEnabled on and a dispatched notification reaches the fake Expo endpoint', async () => {
+  it('stays off once switched off, even when the app registers its device again', async () => {
+    const user = await h.newUser();
+    await h.api('PUT', '/notifications/preferences', { token: user.token, body: { pushEnabled: false } });
+    await h.api('POST', '/notifications/push-token', {
+      token: user.token,
+      body: { token: `ExponentPushToken[optout-${user.id}]`, platform: 'android' },
+    });
+    const after = await h.api('GET', '/notifications/preferences', { token: user.token });
+    assert.equal(after.data.pushEnabled, false);
+  });
+
+  it('push is on from the start and a dispatched notification reaches the fake Expo endpoint', async () => {
     const user = await h.newUser();
 
     const before = await h.api('GET', '/notifications/preferences', { token: user.token });
-    assert.equal(before.data.pushEnabled, false, 'push starts off until a device registers');
+    assert.equal(before.data.pushEnabled, true, 'push is on by default');
 
     const reg = await h.api('POST', '/notifications/push-token', {
       token: user.token,
@@ -125,7 +136,7 @@ describe('push notification delivery', () => {
     assert.equal(reg.status, 200);
 
     const after1 = await h.api('GET', '/notifications/preferences', { token: user.token });
-    assert.equal(after1.data.pushEnabled, true, 'registering a device is the opt-in gesture');
+    assert.equal(after1.data.pushEnabled, true, 'registering a device leaves it on');
 
     const { notificationService } = await import('../src/services/email/notification.service.js');
     await notificationService.dispatch({
