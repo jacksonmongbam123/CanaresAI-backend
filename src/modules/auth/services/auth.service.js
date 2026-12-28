@@ -127,6 +127,8 @@ async function provisionNewUserDefaults(user, { emailEnabled }) {
   });
 }
 
+const LOST_ANSWER_MS = 24 * 60 * 60 * 1000;
+
 async function issueSessionTokens(user, meta) {
   const refreshExpires = new Date(Date.now() + env.JWT_REFRESH_TTL_DAYS * 24 * 60 * 60 * 1000);
 
@@ -281,7 +283,16 @@ export const authService = {
     }
 
     // Reuse detection: if already revoked or replaced, revoke the entire token family + session
-    if (stored.revokedAt || stored.replacedByTokenHash) {
+    // The one exception: the app asked, the answer never reached it (a slow or
+    // restarting server), and it asks again with the same token. Its successor has
+    // then never been used, so that one is retired and a fresh one is issued.
+    const unused = stored.replacedByTokenHash
+      ? await RefreshTokenRepository.findOne({ tokenHash: stored.replacedByTokenHash })
+      : null;
+    const lostAnswer = unused && !unused.revokedAt && Date.now() - new Date(stored.revokedAt).getTime() < LOST_ANSWER_MS;
+    if (lostAnswer) {
+      await RefreshTokenRepository.updateOne({ _id: unused._id }, { revokedAt: new Date().toISOString() });
+    } else if (stored.revokedAt || stored.replacedByTokenHash) {
       const now = new Date().toISOString();
       await RefreshTokenRepository.updateMany({ familyId: stored.familyId }, { revokedAt: now });
       await SessionRepository.updateOne({ _id: stored.sessionId }, { revokedAt: now });
@@ -311,7 +322,7 @@ export const authService = {
     await RefreshTokenRepository.updateOne(
       { _id: stored._id },
       {
-        revokedAt: new Date().toISOString(),
+        revokedAt: stored.revokedAt ?? new Date().toISOString(),
         replacedByTokenHash: sha256(nextTokens.refreshToken),
       }
     );

@@ -95,13 +95,27 @@ describe('auth and accounts', () => {
     assert.equal(login.status, 200);
   });
 
-  it('rotates refresh tokens and revokes the session when one is reused', async () => {
+  it('rotates refresh tokens and revokes the session when a used one comes back', async () => {
     const user = await h.newUser();
     const first = await h.api('POST', '/auth/refresh', { body: { refreshToken: user.refreshToken } });
     assert.equal(first.status, 200);
+    const second = await h.api('POST', '/auth/refresh', { body: { refreshToken: first.data.refreshToken } });
+    assert.equal(second.status, 200);
     const reuse = await h.api('POST', '/auth/refresh', { body: { refreshToken: user.refreshToken } });
     assert.equal(reuse.status, 401);
-    assert.equal((await h.api('GET', '/auth/me', { token: first.data.accessToken })).status, 401);
+    assert.equal((await h.api('GET', '/auth/me', { token: second.data.accessToken })).status, 401);
+  });
+
+  it('keeps the person signed in when a refresh answer was lost', async () => {
+    const user = await h.newUser();
+    const lost = await h.api('POST', '/auth/refresh', { body: { refreshToken: user.refreshToken } });
+    const again = await h.api('POST', '/auth/refresh', { body: { refreshToken: user.refreshToken } });
+    assert.equal(again.status, 200);
+    assert.equal((await h.api('GET', '/auth/me', { token: again.data.accessToken })).status, 200);
+    // The one that never arrived is dead, and using it ends the session.
+    const stray = await h.api('POST', '/auth/refresh', { body: { refreshToken: lost.data.refreshToken } });
+    assert.equal(stray.status, 401);
+    assert.equal((await h.api('GET', '/auth/me', { token: again.data.accessToken })).status, 401);
   });
 
   it('frees the email address when an account is deleted', async () => {
