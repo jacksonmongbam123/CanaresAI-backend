@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 const PRIORITY = z.enum(['low', 'medium', 'high']);
-const STATUS = z.enum(['open', 'in_progress', 'completed', 'cancelled']);
+const STATUS = z.enum(['open', 'in_progress', 'review', 'completed', 'cancelled']);
 
 export const createTaskSchema = z.object({
   title: z.string().min(1).max(240),

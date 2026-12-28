@@ -2,7 +2,7 @@ import { AppError, ERROR_CODES } from '../../../constants/errors.js';
 import { TaskRepository } from '../tasks.repository.js';
 
 const PRIORITY_WEIGHT = { high: 3, medium: 2, low: 1 };
-const OPEN_STATUSES = ['open', 'in_progress'];
+const OPEN_STATUSES = ['open', 'in_progress', 'review'];
 
 function matches(task, q) {
   const needle = q.trim().toLowerCase();

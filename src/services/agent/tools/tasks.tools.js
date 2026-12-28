@@ -14,7 +14,7 @@ export function registerTasksTools() {
     idempotent: true,
     args: z.object({
       q: z.string().max(200).optional(),
-      status: z.enum(['open', 'in_progress', 'completed', 'cancelled']).optional(),
+      status: z.enum(['open', 'in_progress', 'review', 'completed', 'cancelled']).optional(),
       limit: z.number().int().positive().max(100).optional(),
     }),
     async handler(ctx, args) {
@@ -78,7 +78,7 @@ export function registerTasksTools() {
       title: z.string().min(1).max(240).optional(),
       description: z.string().max(5000).optional(),
       priority: z.enum(['low', 'medium', 'high']).optional(),
-      status: z.enum(['open', 'in_progress', 'completed', 'cancelled']).optional(),
+      status: z.enum(['open', 'in_progress', 'review', 'completed', 'cancelled']).optional(),
       dueAtUtc: z.string().datetime({ offset: true }).nullable().optional(),
     }),
     async handler(ctx, args) {

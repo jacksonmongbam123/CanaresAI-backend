@@ -7,7 +7,7 @@ const taskSchema = new Schema(
     description: { type: String, default: '', maxlength: 5000 },
     status: {
       type: String,
-      enum: ['open', 'in_progress', 'completed', 'cancelled'],
+      enum: ['open', 'in_progress', 'review', 'completed', 'cancelled'],
       default: 'open',
       index: true,
     },
