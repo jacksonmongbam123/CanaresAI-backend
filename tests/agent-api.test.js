@@ -1,6 +1,9 @@
 // End-to-end tests for the agent engine, through the real HTTP API, the real
 // orchestrator, and the real background worker — only the Gemini API itself
 // is a local fake. Run with `npm test`.
+// These tests cover the approval buttons, which are off unless this is set.
+process.env.AGENT_APPROVALS = 'on';
+
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { sleep, startHarness, waitFor } from './helpers/harness.js';

@@ -34,7 +34,12 @@ async function contactsOf(userId) {
   return [...byPhone.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** to = { all: true } | { letters: ['a','b'] } | { ids: [...] } */
+/** to = { all: true } | { letters: ['a','b'] } | { ids: [...] }, plus limit/offset to send in batches by name order */
+function batch(contacts, to) {
+  const from = to.offset ?? 0;
+  return pick(contacts, to).slice(from, to.limit ? from + to.limit : undefined);
+}
+
 function pick(contacts, to) {
   if (to.all) return contacts;
   if (to.letters?.length) {
@@ -79,7 +84,7 @@ export const broadcastsService = {
 
   /** Who a send would reach, and nothing is sent. */
   async preview(userId, { to, via }) {
-    const chosen = pick(await contactsOf(userId), to);
+    const chosen = batch(await contactsOf(userId), to);
     if (!chosen.length) throw invalid('No contacts match that choice.');
     if (via.includes('call') && chosen.length > broadcastLimits.calls) {
       throw invalid(`That is ${chosen.length} people. Calls go to at most ${broadcastLimits.calls} at a time; choose fewer or use WhatsApp.`);

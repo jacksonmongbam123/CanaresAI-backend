@@ -2,6 +2,9 @@
 // text, voice notes, and approvals, all routed through agentService exactly
 // as the in-app API does, over a local stand-in for Meta's Cloud API and the
 // same scripted fake Gemini every other agent test uses.
+// These tests cover the approval buttons, which are off unless this is set.
+process.env.AGENT_APPROVALS = 'on';
+
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';

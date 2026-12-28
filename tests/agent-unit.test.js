@@ -1,5 +1,8 @@
 // Unit tests for the agent engine's pure logic: tool registry, policy gate,
 // and the final-answer grounding check. Run with `npm test`.
+// These tests cover the approval buttons, which are off unless this is set.
+process.env.AGENT_APPROVALS = 'on';
+
 import './helpers/isolate.js';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';

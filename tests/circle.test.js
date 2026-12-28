@@ -126,6 +126,7 @@ describe('circle through the assistant', () => {
     assert.match(out.summary, /No friend called "Meena"/);
 
     out = await ask(boss, 'delete sales team', 'circle.delete_group', { group: 'sales team' });
-    assert.equal(out.status, 'awaiting_approval');
+    assert.equal(out.status, 'completed', out.summary);
+    assert.equal(out.step, 'succeeded', out.summary);
   });
 });

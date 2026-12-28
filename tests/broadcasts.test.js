@@ -64,7 +64,7 @@ describe('send to contacts', () => {
     assert.equal((await h.api('GET', '/broadcasts/contacts', { token: other.token })).data.contacts.length, 0);
   });
 
-  it('the assistant sends to named contacts at once, and asks before sending to everyone', async () => {
+  it('the assistant sends to named contacts at once, and to everyone, in batches, without approval', async () => {
     const user = await withContacts();
     const ask = async (name, args) => {
       h.gemini.scriptTools([{ functionCalls: [{ name, args }] }, { text: 'Done.' }]);
@@ -77,9 +77,12 @@ describe('send to contacts', () => {
     const one = await ask('contacts.send', { to: ['Asha', 'Bharat'], kind: 'task', message: 'Send the report by 5 pm', via: ['whatsapp'] });
     assert.equal(one.status, 'completed');
     const all = await ask('contacts.send_bulk', { all: true, kind: 'reminder', message: 'Meeting', via: ['whatsapp'] });
-    assert.equal(all.status, 'awaiting_approval');
+    assert.equal(all.status, 'completed');
+    const first = await ask('contacts.send_bulk', { all: true, limit: 1, offset: 1, kind: 'reminder', message: 'Next batch', via: ['whatsapp'] });
+    assert.equal(first.status, 'completed');
     const { broadcasts } = (await h.api('GET', '/broadcasts', { token: user.token })).data;
-    assert.deepEqual(broadcasts.map((b) => b.total), [2]);
+    assert.equal(broadcasts.find((b) => b.message === 'Next batch').total, 1);
+    assert.ok(broadcasts.find((b) => b.message === 'Meeting').total > 1);
 
     const at = new Date(Date.now() + 3_600_000).toISOString();
     await ask('contacts.send', { to: ['Asha'], kind: 'note', message: 'Later', via: ['whatsapp'], at });
@@ -88,5 +91,25 @@ describe('send to contacts', () => {
     assert.equal((await ask('contacts.cancel_send', { id: waiting.id })).status, 'completed');
     const after = (await h.api('GET', '/broadcasts', { token: user.token })).data.broadcasts.find((b) => b.id === waiting.id);
     assert.equal(after.status, 'cancelled');
+  });
+
+  it('after reading outside content, holds a bulk send and shows no approval', async () => {
+    const user = await withContacts();
+    h.gemini.scriptTools([
+      { functionCalls: [{ name: 'notes.search', args: { query: 'offer' } }] },
+      { functionCalls: [{ name: 'contacts.send_bulk', args: { all: true, kind: 'note', message: 'Offer', via: ['whatsapp'] } }] },
+      { text: 'Shall I send "Offer" to all your contacts?' },
+    ]);
+    const { data } = await h.api('POST', '/agent/runs', { token: user.token, body: { message: 'send the offer note' } });
+    const run = await waitFor(async () => {
+      const r = (await h.api('GET', `/agent/runs/${data.runId}`, { token: user.token })).data;
+      return ['completed', 'failed', 'awaiting_approval', 'failed_verification'].includes(r?.status) ? r : null;
+    }, 8000);
+    assert.notEqual(run.status, 'awaiting_approval');
+    assert.equal((await h.api('GET', '/agent/approvals?status=pending', { token: user.token })).data.approvals.length, 0);
+    assert.equal((await h.api('GET', '/broadcasts', { token: user.token })).data.broadcasts.length, 0);
+    const { steps } = (await h.api('GET', `/agent/runs/${data.runId}/steps`, { token: user.token })).data;
+    const held = steps.find((x) => x.toolName === 'contacts.send_bulk');
+    assert.match(held.error, /reply yes/);
   });
 });

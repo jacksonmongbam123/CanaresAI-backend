@@ -600,6 +600,27 @@ export async function processRun(runId) {
       const knownRecipient = tainted && tool.direct && (await isUsersOwnRecipient(String(run.userId), run.goal, args));
       const decision = requiresApproval({ risk: tool.risk, autonomy: run.autonomy, tainted, writeCountThisRun: writeCount, writeCap: DEFAULT_WRITE_CAP_PER_RUN, direct: tool.direct, knownRecipient });
 
+      if (decision.blocked) {
+        const held = await AgentStepRepository.create({
+          runId: String(run._id),
+          userId: String(run.userId),
+          index,
+          stepKey: `${run._id}:${index}`,
+          type: 'tool_call',
+          toolName: tool.name,
+          risk: tool.risk,
+          args: capForStorage(args),
+          argsHash: argsHashForDedup,
+          specialistId,
+          status: 'failed',
+          error: decision.reason,
+        });
+        steps = [...steps, held];
+        if (specialistId) specialistCallCounts[specialistId] = (specialistCallCounts[specialistId] || 0) + 1;
+        await AgentRunRepository.updateOne({ _id: runId }, { stepCount: steps.length, tokensUsed });
+        continue;
+      }
+
       if (decision.approval) {
         const argsHash = argsHashForDedup;
         const pendingStep = await AgentStepRepository.create({

@@ -16,10 +16,11 @@ test('saved contacts and typed numbers are the user\'s own; other numbers are no
   assert.ok(!(await isUsersOwnRecipient('64b000000000000000000002', 'x', { to: '+917204074692' })));
 });
 
-test('a tainted run skips approval only for the user\'s own recipient', () => {
+test('a tainted run sends only to the user\'s own recipient', () => {
   const base = { risk: 'sensitive', direct: true, tainted: true, autonomy: 'ask_sensitive', writeCountThisRun: 0 };
-  assert.equal(requiresApproval({ ...base, knownRecipient: true }).approval, false);
-  assert.equal(requiresApproval(base).approval, true);
+  assert.equal(requiresApproval({ ...base, knownRecipient: true }).blocked, false);
+  assert.equal(requiresApproval(base).blocked, true);
   assert.equal(requiresApproval({ ...base, knownRecipient: true, autonomy: 'ask_all' }).approval, true);
-  assert.equal(requiresApproval({ ...base, knownRecipient: true, direct: false }).approval, true);
+  assert.equal(requiresApproval({ ...base, knownRecipient: true, direct: false }).blocked, true);
 });
+

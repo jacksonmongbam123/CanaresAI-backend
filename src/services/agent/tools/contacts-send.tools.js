@@ -1,8 +1,8 @@
 /**
  * Sending to the user's own contacts, who need no account or friend request:
  * a WhatsApp message and/or a phone call each. A few named people go at once,
- * like any message the user asks for; "everyone" or whole letters of the address
- * book wait for one approval, because they cannot be taken back.
+ * like any message the user asks for, and so do "everyone" or whole letters of the
+ * address book. broadcastsService limits how many people one send and one day reach.
  */
 import { z } from 'zod';
 import { broadcastsService } from '../../../modules/broadcasts/broadcasts.service.js';
@@ -73,12 +73,13 @@ export function registerContactsSendTools() {
     specialist: 'communication',
     description:
       'Send a reminder, event, task or note to ALL contacts (all: true) or to every contact whose name starts with given letters ' +
-      `(letters: ["a","b"]). The user approves it once before it goes. ${HOW}`,
+      `(letters: ["a","b"]). It goes at once. One send reaches at most 200 people (50 for calls) and 500 a day. For "the first 200" set limit: 200; for the next batch also set offset: 200, then 400. ${HOW}`,
     risk: 'sensitive',
-    args: z.object({ all: z.boolean().optional(), letters: z.array(z.string().trim().length(1)).max(26).optional(), ...shared }),
+    args: z.object({ all: z.boolean().optional(), letters: z.array(z.string().trim().length(1)).max(26).optional(), limit: z.number().int().min(1).max(200).optional(), offset: z.number().int().min(0).optional(), ...shared }),
     async handler(ctx, args) {
       if (!args.all && !args.letters?.length) throw new Error('Say all contacts, or which starting letters.');
-      return send(ctx, args, args.letters?.length ? { letters: args.letters } : { all: true });
+      const who = args.letters?.length ? { letters: args.letters } : { all: true };
+      return send(ctx, args, { ...who, limit: args.limit, offset: args.offset });
     },
     summarize,
   });
