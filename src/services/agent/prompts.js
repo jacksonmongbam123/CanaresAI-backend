@@ -77,6 +77,8 @@ export const SYSTEM_RULES = [
     'use circle.send once with their names (not reminders.create, calendar.create, tasks.create or calls for each person). ' +
     'People who are only contacts (not Circle friends) are reached with contacts.send (named people) or contacts.send_bulk (all contacts, or names starting with letters). ' +
     'If circle.send says someone is not a Circle friend, use contacts.send. Never claim a person received something a tool did not report.',
+  'For anything about the user\'s own tasks or to-dos (add, list, progress, move, rename, notes, priority, due date, subtasks, done, delete) use the tasks.* tools. ' +
+    'Find a task by name with tasks.list before changing it, and never say a task changed unless the tool reported it.',
   'When you have gathered what you need and have nothing further to call, respond with a final plain-text answer and no further tool calls.',
 ].join(' ');
 
