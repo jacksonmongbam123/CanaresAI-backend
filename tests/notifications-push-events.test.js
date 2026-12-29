@@ -123,11 +123,11 @@ describe('push notification delivery', () => {
     assert.equal(after.data.pushEnabled, false);
   });
 
-  it('push is on from the start and a dispatched notification reaches the fake Expo endpoint', async () => {
+  it('push is off until switched on, then a dispatched notification reaches the fake Expo endpoint', async () => {
     const user = await h.newUser();
 
     const before = await h.api('GET', '/notifications/preferences', { token: user.token });
-    assert.equal(before.data.pushEnabled, true, 'push is on by default');
+    assert.equal(before.data.pushEnabled, false, 'push is off by default');
 
     const reg = await h.api('POST', '/notifications/push-token', {
       token: user.token,
@@ -136,7 +136,8 @@ describe('push notification delivery', () => {
     assert.equal(reg.status, 200);
 
     const after1 = await h.api('GET', '/notifications/preferences', { token: user.token });
-    assert.equal(after1.data.pushEnabled, true, 'registering a device leaves it on');
+    assert.equal(after1.data.pushEnabled, false, 'registering a device does not switch it on');
+    await h.api('PUT', '/notifications/preferences', { token: user.token, body: { pushEnabled: true } });
 
     const { notificationService } = await import('../src/services/email/notification.service.js');
     await notificationService.dispatch({
@@ -167,6 +168,7 @@ describe('push notification delivery', () => {
 
   it('unregistering a token stops it receiving future pushes', async () => {
     const user = await h.newUser();
+    await h.api('PUT', '/notifications/preferences', { token: user.token, body: { pushEnabled: true } });
     await h.api('POST', '/notifications/push-token', {
       token: user.token,
       body: { token: 'ExponentPushToken[fake-device-2]', platform: 'ios' },
@@ -200,6 +202,7 @@ describe('push notification delivery', () => {
 
   it('a mix of tokens from different Expo projects still delivers to the live one(s)', async () => {
     const user = await h.newUser();
+    await h.api('PUT', '/notifications/preferences', { token: user.token, body: { pushEnabled: true } });
     // Stands in for the real scenario: one token minted under an EAS
     // project this app no longer builds under (e.g. after switching EAS
     // accounts), left behind alongside a current, live token.

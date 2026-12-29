@@ -30,7 +30,7 @@ export const notificationsService = {
         userId,
         inAppEnabled: true,
         emailEnabled: true,
-        pushEnabled: true,
+        pushEnabled: false,
         pushOptedOut: false,
         reminderEnabled: true,
         calendarEnabled: true,
@@ -44,11 +44,6 @@ export const notificationsService = {
         morningBriefingTime: '07:00',
         morningBriefingLastSentDate: null,
       });
-    }
-    // Push is on unless the person switched it off. Accounts created when the
-    // default was "off" are turned on here; an explicit "off" is left alone.
-    if (!prefs.pushEnabled && !prefs.pushOptedOut) {
-      prefs = await NotificationPreferenceRepository.updateOne({ userId }, { pushEnabled: true });
     }
     return prefs;
   },

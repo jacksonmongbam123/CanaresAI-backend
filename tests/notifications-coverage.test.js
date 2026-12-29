@@ -51,6 +51,7 @@ after(async () => {
 describe('invalid device tokens', () => {
   it('a DeviceNotRegistered receipt removes the token instead of retrying it forever', async () => {
     const user = await h.newUser();
+    await h.api('PUT', '/notifications/preferences', { token: user.token, body: { pushEnabled: true } });
     await h.api('POST', '/notifications/push-token', {
       token: user.token,
       body: { token: 'ExponentPushToken[dead-device]', platform: 'android' },
@@ -122,6 +123,7 @@ describe('per-category push toggle', () => {
 describe('push diagnostics endpoints', () => {
   it('push-status reports device count and the most recent push delivery, and test-push actually dispatches one', async () => {
     const user = await h.newUser();
+    await h.api('PUT', '/notifications/preferences', { token: user.token, body: { pushEnabled: true } });
     const empty = await h.api('GET', '/notifications/push-status', { token: user.token });
     assert.equal(empty.status, 200);
     assert.equal(empty.data.deviceTokenCount, 0);
