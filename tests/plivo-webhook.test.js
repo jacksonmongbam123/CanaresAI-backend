@@ -35,7 +35,7 @@ describe('Plivo webhook', () => {
       });
       const xml = await res.text();
       assert.equal(res.status, 200, xml);
-      assert.match(xml, /<GetInput inputType="speech"/);
+      assert.match(xml, /<Record action="[^"]*\/plivo\/gather\?noinput=1"/);
       const calls = (await h.api('GET', '/calls', { token: user.token })).data.calls;
       assert.equal(calls[0].callerNumber, '+919700000001');
     } finally {

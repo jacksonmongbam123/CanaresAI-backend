@@ -46,7 +46,7 @@ const SYSTEM_INSTRUCTION = [
   '',
   'How to speak:',
   '- Your words are read aloud over a phone line. Reply in at most two short sentences.',
-  '- Plain spoken English only. No lists, no markdown, no emoji, no URLs, no email addresses.',
+  '- Plain spoken language, English unless told otherwise. No lists, no markdown, no emoji, no URLs, no email addresses.',
   '- Read numbers out in a way that sounds natural when spoken.',
   '',
   'What you may say:',
@@ -152,6 +152,7 @@ export const callConversationService = {
     }
 
     const outcome = await this.processSpeech(call, speech, requestId, {
+      spokenLanguage: payload.SpokenLanguage,
       onAssistantUnavailable: () =>
         telephonyAdapter.buildVoicemailFallbackTwiml(
           FALLBACK_LINE,
@@ -206,7 +207,7 @@ export const callConversationService = {
    * the conversation ends. Returns a transport-neutral outcome; `handleTurn`
    * turns it into TwiML, `relayTurn` returns it as plain text.
    */
-  async processSpeech(call, speech, requestId, { onAssistantUnavailable }) {
+  async processSpeech(call, speech, requestId, { onAssistantUnavailable, spokenLanguage }) {
     let transcript = await loadTranscript(call);
     transcript = await appendTurns(transcript, [
       { speaker: 'caller', text: speech, timestampSeconds: 0 },
@@ -223,7 +224,7 @@ export const callConversationService = {
 
     let turn;
     try {
-      turn = await withinPhoneDeadline(this.askModel(call, transcript, requestId));
+      turn = await withinPhoneDeadline(this.askModel(call, transcript, requestId, spokenLanguage));
     } catch (err) {
       if (err instanceof SlowReplyError && !alreadyHeld(transcript.turns)) {
         logger.warn('Call turn was too slow; asking the caller to repeat', { callId: String(call._id), requestId });
@@ -265,7 +266,7 @@ export const callConversationService = {
     return { endCall: false, reply };
   },
 
-  async askModel(call, transcript, requestId) {
+  async askModel(call, transcript, requestId, spokenLanguage) {
     const faqs = await CallKnowledgeBaseRepository.findMany({ userId: call.userId, active: true });
     const knowledge =
       faqs.length > 0
@@ -283,8 +284,13 @@ export const callConversationService = {
           ? `Context: you placed this call to ${call.receiverNumber} to pass on this message from the user you work for, and have already said it: "${call.metadata.message}". Repeat it if asked, take any reply, and end the call once they acknowledge it.`
           : `Caller's number as dialled: ${call.callerNumber}`,
       `Conversation so far:\n${flatten(transcript.turns ?? [])}`,
+      spokenLanguage
+        ? `The caller's last words were recognised as: ${spokenLanguage}. Reply in the language they actually used, written in its own script (Hindi in Devanagari, Kannada in Kannada script, and so on), even though the greeting was in English. Keep the intent and topic fields in English.`
+        : '',
       'Give the next thing to say.',
-    ].join('\n\n');
+    ]
+      .filter(Boolean)
+      .join('\n\n');
 
     const res = await aiGateway.generateStructuredOutput(turnSchema, prompt, {
       userId: call.userId,

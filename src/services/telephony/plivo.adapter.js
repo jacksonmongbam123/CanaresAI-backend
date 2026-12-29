@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import { env } from '../../../config/env.js';
 import { AppError, ERROR_CODES } from '../../constants/errors.js';
 import { logger } from '../../utils/logger.js';
+import { isDevanagari, multilingualCalls, needsGeneratedVoice, prepareClip } from './callSpeech.js';
 
 /** Marks a request whose Plivo signature was already checked. HTTP headers can only be strings. */
 export const PLIVO_VERIFIED = Symbol('plivo-verified');
@@ -92,6 +93,32 @@ export function toTwilioPayload(body = {}) {
 
 const attr = (tag, name) => new RegExp(`\\b${name}="([^"]*)"`).exec(tag)?.[1];
 const toPlivoUrl = (url) => url.replace('/webhooks/telephony/', '/webhooks/plivo/');
+const unescapeXml = (s) =>
+  s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+
+/**
+ * Listen by recording: the prompt is spoken, then one utterance is recorded and
+ * posted to the address that also counts silences, so a silent recording is
+ * re-prompted like any other missed reply.
+ */
+function listenByRecording(xml) {
+  return xml.replace(
+    /<GetInput\b[^>]*>\s*([\s\S]*?)\s*<\/GetInput>\s*<Redirect method="POST">([^<]*)<\/Redirect>/g,
+    (_, prompt, url) =>
+      `${prompt}\n  <Record action="${url}" method="POST" fileFormat="mp3" timeout="3" maxLength="30" playBeep="false" redirect="true" />\n  <Redirect method="POST">${url}</Redirect>`
+  );
+}
+
+/** Speaks text in scripts Plivo's voice cannot read from audio generated for it. */
+function speakAnyLanguage(xml, requestUrl) {
+  return xml.replace(/<Speak\b([^>]*)>([\s\S]*?)<\/Speak>/g, (whole, attrs, inner) => {
+    if (needsGeneratedVoice(inner)) {
+      const id = prepareClip(unescapeXml(inner));
+      return `<Play>${new URL(`/api/v1/webhooks/plivo/tts/${id}.wav`, requestUrl)}</Play>`;
+    }
+    return isDevanagari(inner) ? whole.replace(/language="[^"]*"/, 'language="hi-IN"') : whole;
+  });
+}
 
 /** Translates the TwiML this app generates (and only that) into Plivo XML. */
 export function toPlivoXml(twiml, { requestUrl }) {
@@ -102,7 +129,7 @@ export function toPlivoXml(twiml, { requestUrl }) {
 
   const recorded = new URL('/api/v1/webhooks/plivo/recording', requestUrl).toString();
 
-  return (
+  const xml = (
     twiml
       .replace(/<Start><Recording\b[^>]*\/><\/Start>/, `<Record recordSession="true" maxLength="3600" redirect="false" callbackUrl="${recorded}" />`)
       // Conversation Relay is Twilio-only: hold the same conversation turn by turn instead.
@@ -121,4 +148,6 @@ export function toPlivoXml(twiml, { requestUrl }) {
       .replace(/<Record\b(?![^>]*recordSession)[^>]*\/>/g, (tag) => `<Record maxLength="${attr(tag, 'maxLength') || 120}" playBeep="true" redirect="false" callbackUrl="${recorded}" />`)
       .replace(/<Dial>([^<]*)<\/Dial>/g, '<Dial><Number>$1</Number></Dial>')
   );
+  if (!multilingualCalls()) return xml;
+  return speakAnyLanguage(listenByRecording(xml), requestUrl);
 }

@@ -11,14 +11,14 @@ describe('Plivo calls', () => {
     assert.deepEqual([p.CallSid, p.From, p.To, p.ForwardedFrom, p.SpeechResult], ['u', '+919448066046', '+918000000000', '+919000000000', 'hi']);
   });
 
-  it('turns a gathered greeting into GetInput and Speak on the Plivo routes', () => {
+  it('turns a gathered greeting into Speak and a recorded reply on the Plivo routes', () => {
     const xml = toPlivoXml(
       telephonyAdapter.buildGatherTwiml({ prompt: 'Hello', actionUrl: `${base}/gather`, noInputUrl: `${base}/gather?noinput=1` }),
       { requestUrl: `${base}/incoming` }
     );
-    assert.match(xml, /<GetInput inputType="speech" action="https:\/\/x\.test\/api\/v1\/webhooks\/plivo\/gather"/);
+    assert.match(xml, /<Record action="https:\/\/x\.test\/api\/v1\/webhooks\/plivo\/gather\?noinput=1"/);
     assert.match(xml, /<Speak voice="Polly\.Aditi" language="en-IN">Hello<\/Speak>/);
     assert.match(xml, /plivo\/gather\?noinput=1<\/Redirect>/);
-    assert.doesNotMatch(xml, /Gather|<Say/);
+    assert.doesNotMatch(xml, /Gather|GetInput|<Say/);
   });
 });

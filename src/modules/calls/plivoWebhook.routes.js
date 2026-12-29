@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { AppError, ERROR_CODES } from '../../constants/errors.js';
 import { webhookRateLimiter } from '../../middleware/rateLimit.js';
 import { PLIVO_VERIFIED, toPlivoXml, toTwilioPayload, verifyPlivoSignature } from '../../services/telephony/plivo.adapter.js';
+import { getClip, hearCaller, multilingualCalls } from '../../services/telephony/callSpeech.js';
+import { logger } from '../../utils/logger.js';
 import { CallRepository } from './calls.repository.js';
 import { callsService } from './services/calls.service.js';
 
@@ -25,10 +27,23 @@ function handle(method) {
         await CallRepository.updateOne({ providerCallId: RequestUUID, direction: 'outbound' }, { providerCallId: CallUUID });
       }
 
+      const payload = toTwilioPayload(req.body);
+      // A recorded reply takes the place of Plivo's own speech recognition.
+      if (method === 'handleGatherWebhook' && multilingualCalls() && req.body?.RecordUrl) {
+        try {
+          const heard = await hearCaller(req.body.RecordUrl, { requestId: req.requestId });
+          payload.SpeechResult = heard.text;
+          payload.SpokenLanguage = heard.language || 'unknown';
+        } catch (err) {
+          logger.warn('Could not hear a call turn', { error: err.message, requestId: req.requestId });
+          payload.SpeechResult = '';
+        }
+      }
+
       const result = await callsService[method]({
         url,
         signatureHeader: PLIVO_VERIFIED,
-        payload: toTwilioPayload(req.body),
+        payload,
         requestId: req.requestId,
       });
       if (result?.twiml) res.type('text/xml').status(200).send(toPlivoXml(result.twiml, { requestUrl: url }));
@@ -40,6 +55,16 @@ function handle(method) {
 }
 
 router.use(webhookRateLimiter);
+// Audio for one spoken line, under an unguessable short-lived id.
+router.get('/tts/:file', async (req, res) => {
+  const clip = getClip(String(req.params.file).replace(/\.wav$/, ''));
+  if (!clip) return res.status(404).end();
+  try {
+    return res.type('audio/wav').send(await clip);
+  } catch {
+    return res.status(502).end();
+  }
+});
 router.post('/incoming', handle('handleIncomingWebhook'));
 router.post('/gather', handle('handleGatherWebhook'));
 router.post('/status', handle('handleStatusWebhook'));

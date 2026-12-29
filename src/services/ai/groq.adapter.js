@@ -263,7 +263,7 @@ function toOpenAiTools(tools) {
 
 export const groqAdapter = {
   /** Speech to text with Whisper, through Groq's OpenAI-compatible endpoint. */
-  async transcribeAudio(audioBase64, mimeType, _options = {}) {
+  async transcribeAudio(audioBase64, mimeType, options = {}) {
     const start = Date.now();
     const model = process.env.GROQ_TRANSCRIBE_MODEL || 'whisper-large-v3';
     const type = String(mimeType || 'audio/ogg').split(';')[0].trim();
@@ -273,6 +273,8 @@ export const groqAdapter = {
     form.append('model', model);
     // Groq tells the format from the file name.
     form.append('file', new Blob([Buffer.from(audioBase64, 'base64')], { type }), `audio.${extension || type.split('/')[1]}`);
+
+    if (options.detectLanguage) form.append('response_format', 'verbose_json');
 
     const res = await fetch(`${env.GROQ_BASE_URL}/audio/transcriptions`, {
       method: 'POST',
@@ -284,9 +286,15 @@ export const groqAdapter = {
       const detail = await res.text().catch(() => '');
       throw new AppError(502, ERROR_CODES.AI_PROVIDER_ERROR, `Audio transcription failed: Groq API ${res.status} ${detail}`);
     }
-    const text = (await res.json()).text ?? '';
+    const body = await res.json();
+    // Whisper invents words for silence; it says so in no_speech_prob.
+    const segments = options.detectLanguage ? body.segments : null;
+    const text = segments
+      ? segments.filter((s) => !(s.no_speech_prob > 0.6)).map((s) => s.text).join('').trim()
+      : (body.text ?? '');
     return {
       output: text,
+      language: body.language,
       provider: 'groq',
       model,
       latencyMs: Date.now() - start,

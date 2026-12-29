@@ -85,7 +85,7 @@ export async function processCallAnalysisJob(data) {
 
   const aiRes = await aiGateway.generateStructuredOutput(
     callSummarySchema,
-    `Analyze this call transcript and produce a concise summary, caller intent, confidence (0-1), proposedAction, and actionItems.\n\nTranscript:\n${transcriptText}`,
+    `Analyze this call transcript and produce a concise summary, caller intent, confidence (0-1), proposedAction, and actionItems. Write them in English even if the call was in another language.\n\nTranscript:\n${transcriptText}`,
     { userId, requestId, operation: 'worker.callAnalysis', thinkingLevel: 'LOW' }
   );
 

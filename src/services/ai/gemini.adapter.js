@@ -408,7 +408,7 @@ export const geminiAdapter = {
     }
   },
 
-  async transcribeAudio(audioBase64, mimeType, _options = {}) {
+  async transcribeAudio(audioBase64, mimeType, options = {}) {
     const start = Date.now();
     const model = env.AI_TRANSCRIBE_MODEL || env.AI_DEFAULT_TEXT_MODEL || 'gemini-4-hydrogen';
 
@@ -418,7 +418,7 @@ export const geminiAdapter = {
         contents: {
           parts: [
             { inlineData: { mimeType, data: audioBase64 } },
-            { text: 'Transcribe this audio accurately with speaker turns when discernible.' },
+            { text: options.prompt || 'Transcribe this audio accurately with speaker turns when discernible.' },
           ],
         },
       });
