@@ -14,7 +14,7 @@ import { callAssistantService } from '../../call-assistant/services/callAssistan
 import { remindersService } from '../../reminders/services/reminders.service.js';
 import { appointmentConversationService } from '../../appointments/services/appointmentConversation.service.js';
 import { appointmentsService } from '../../appointments/services/appointments.service.js';
-import { callConversationService } from './callConversation.service.js';
+import { callConversationService, personalGreeting } from './callConversation.service.js';
 import { recordingLink, withRecording } from './recordings.js';
 import { decryptSensitiveText } from '../../../utils/crypto.js';
 import { phoneLookupCandidates, toDialablePhoneNumber } from '../../../utils/phone.js';
@@ -676,6 +676,22 @@ export const callsService = {
       };
     }
 
+    // A call taken for a person is greeted by their name, and by the caller's when saved.
+    const owner = matchedSettings.personalCallBackupEnabled
+      ? await UserRepository.findById(String(matchedSettings.userId))
+      : null;
+    const ownerName = String(owner?.name || '').trim().split(/\s+/)[0] || null;
+    const callerName = ownerName
+      ? (contact ??
+          (await CallContactRepository.findOne({
+            userId: matchedSettings.userId,
+            phoneNumber: { $in: phoneLookupCandidates(callerNumber) },
+          })))?.name || null
+      : null;
+    const opening = ownerName
+      ? { greetingMessage: personalGreeting(matchedSettings, ownerName, callerName) }
+      : matchedSettings;
+
     const call = await CallRepository.create({
       userId: matchedSettings.userId,
       provider: 'twilio',
@@ -693,7 +709,11 @@ export const callsService = {
       endedAt: null,
       // Set when the carrier diverted this call from the user's own SIM
       // (they declined it, or it rang out) rather than it being dialled directly.
-      metadata: forwardedFrom ? { forwardedFrom } : {},
+      metadata: {
+        ...(forwardedFrom ? { forwardedFrom } : {}),
+        ...(ownerName ? { ownerName } : {}),
+        ...(callerName ? { callerName } : {}),
+      },
     });
 
     emitToUser(matchedSettings.userId, SOCKET_EVENTS.CALL_INCOMING, call);
@@ -704,8 +724,8 @@ export const callsService = {
         deduplicated: false,
         twiml:
           matchedSettings.voiceEngine === 'relay'
-            ? callConversationService.buildOpeningRelayTwiml(matchedSettings)
-            : callConversationService.buildOpeningTwiml(matchedSettings, params.url),
+            ? callConversationService.buildOpeningRelayTwiml(opening)
+            : callConversationService.buildOpeningTwiml(opening, params.url),
       };
     }
 

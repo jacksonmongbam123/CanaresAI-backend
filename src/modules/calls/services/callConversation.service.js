@@ -1,5 +1,7 @@
 import { Type } from '@google/genai';
 import { env } from '../../../../config/env.js';
+import { notificationService } from '../../../services/email/notification.service.js';
+import { sendOwnerWhatsapp } from '../../../services/whatsapp/self-notify.js';
 import { QUEUES } from '../../../constants/events.js';
 import { enqueueJob } from '../../../queues/producers/job.producer.js';
 import { aiGateway } from '../../../services/ai/ai.gateway.js';
@@ -37,8 +39,9 @@ const turnSchema = {
     callerName: { type: Type.STRING, description: "Caller's name if given, else empty string." },
     callbackNumber: { type: Type.STRING, description: 'Callback number if given, else empty string.' },
     topic: { type: Type.STRING, description: 'One line summary of what the caller wants.' },
+    urgent: { type: Type.BOOLEAN, description: 'True only if this cannot wait.' },
   },
-  required: ['reply', 'endCall', 'intent', 'callerName', 'callbackNumber', 'topic'],
+  required: ['reply', 'endCall', 'intent', 'callerName', 'callbackNumber', 'topic', 'urgent'],
 };
 
 const SYSTEM_INSTRUCTION = [
@@ -63,6 +66,42 @@ const SYSTEM_INSTRUCTION = [
   'caller says goodbye, or when they ask for something you cannot do and you have taken a message.',
   'When you end, reply with one short closing sentence.',
 ].join('\n');
+
+/** Calls to a person's own number that the assistant takes for them (metadata.ownerName). */
+const personalInstruction = (owner) =>
+  [
+    `You are ${owner}'s AI assistant, answering a phone call ${owner} could not take. You have already said you are an AI assistant.`,
+    '',
+    'How to speak:',
+    '- Your words are read aloud over a phone line. Warm, natural and at most two short sentences.',
+    '- Plain spoken language, English unless told otherwise. No lists, no markdown, no emoji, no URLs.',
+    '',
+    'What to collect, only as much as needed, one question at a time:',
+    "- the caller's name if you do not have it, why they are calling, whether it is urgent, and when to call back.",
+    '',
+    'Before ending, confirm in one line what you will pass on, for example:',
+    `"Got it, I'll let ${owner} know Rahul called about the invoice and needs a call back after 4 PM."`,
+    '',
+    'Special cases:',
+    `- Sales, marketing or spam: say "${owner} is not taking sales calls right now. Thanks for calling, goodbye.", set endCall true and intent spam_sales.`,
+    `- Asked to put ${owner} on, or frustrated: stay calm, say you cannot connect the call but can mark it urgent and send a message now, and ask what to tell ${owner}.`,
+    `- Never give out ${owner}'s location, schedule, meetings, other numbers or any personal detail. Say ${owner} is unavailable and you can ask for a call back.`,
+    '- Never promise when the call will be returned, and never invent anything.',
+    '',
+    'Set urgent true only if the caller says it is urgent or it plainly cannot wait, never for sales or spam.',
+    'Answer questions only from the knowledge base and what the caller says.',
+  ].join('\n');
+
+const firstName = (name) => String(name || '').trim().split(/\s+/)[0] || '';
+
+/** The greeting for a call taken for a person; a greeting they wrote themselves is kept. */
+export function personalGreeting(settings, ownerName, callerName) {
+  const custom = String(settings.greetingMessage || '');
+  if (custom && !custom.startsWith('Hello, the user is currently unavailable.')) return custom;
+  return callerName
+    ? `Hi ${firstName(callerName)}, ${ownerName} isn't available right now. This is ${ownerName}'s AI assistant. Would you like to leave a quick message, or is this urgent so I can notify ${ownerName}?`
+    : `Hi, you've reached ${ownerName}'s AI assistant. May I ask who's calling and what this is about, so I can let ${ownerName} know?`;
+}
 
 /** Transcript rows are the conversation memory; nothing else is kept between turns. */
 async function loadTranscript(call) {
@@ -139,13 +178,15 @@ export const callConversationService = {
 
     // Nothing heard: re-prompt a couple of times, then stop wasting the caller's time.
     if (!speech) {
-      if (noInput > MAX_NO_INPUT) {
+      // Dead air on a forwarded call is usually a robocall: ask once, then hang up.
+      const personal = Boolean(call.metadata?.ownerName);
+      if (noInput > (personal ? 1 : MAX_NO_INPUT)) {
         return telephonyAdapter.buildSayAndHangupTwiml(
-          'I could not hear you. Please call again from a quieter line. Goodbye.'
+          personal ? 'Goodbye.' : 'I could not hear you. Please call again from a quieter line. Goodbye.'
         );
       }
       return telephonyAdapter.buildGatherTwiml({
-        prompt: NO_INPUT_PROMPTS[Math.min(noInput, NO_INPUT_PROMPTS.length) - 1] ?? NO_INPUT_PROMPTS[0],
+        prompt: personal ? 'Hello, are you still there?' : NO_INPUT_PROMPTS[Math.min(noInput, NO_INPUT_PROMPTS.length) - 1] ?? NO_INPUT_PROMPTS[0],
         actionUrl: this.gatherUrl(url, 0),
         noInputUrl: this.gatherUrl(url, noInput + 1),
       });
@@ -253,6 +294,8 @@ export const callConversationService = {
       occurredAt: new Date().toISOString(),
     });
 
+    if (turn.urgent && call.metadata?.ownerName) await this.alertUrgent(call, turn);
+
     if (turn.endCall) {
       await this.finish(call, transcript, turn.intent, requestId, turn);
       return { endCall: true, reply };
@@ -264,6 +307,35 @@ export const callConversationService = {
     );
 
     return { endCall: false, reply };
+  },
+
+  /** Told at once, not after the call: a notification and a WhatsApp, one of each per call. */
+  async alertUrgent(call, turn) {
+    const who = turn.callerName || call.metadata?.callerName || call.callerNumber;
+    const about = turn.topic || 'no reason given yet';
+    try {
+      const first = await CallEventRepository.findOne({ callId: String(call._id), eventType: 'call.urgent' });
+      if (first) return;
+      await CallEventRepository.create({
+        userId: call.userId,
+        callId: String(call._id),
+        eventType: 'call.urgent',
+        payload: { who, about },
+        occurredAt: new Date().toISOString(),
+      });
+      await notificationService.dispatch({
+        userId: call.userId,
+        type: 'call',
+        title: `Urgent call from ${who}`,
+        body: `${about} (${call.callerNumber})`,
+        idempotencyKey: `call-urgent:${call._id}`,
+        metadata: { callId: String(call._id) },
+      });
+      // Not awaited: the caller is waiting for the reply.
+      void sendOwnerWhatsapp(String(call.userId), { kind: 'urgent_call', title: `${who}, ${call.callerNumber}: ${about}` });
+    } catch (err) {
+      logger.warn('Could not send the urgent call alert', { callId: String(call._id), error: err.message });
+    }
   },
 
   async askModel(call, transcript, requestId, spokenLanguage) {
@@ -280,7 +352,9 @@ export const callConversationService = {
       `Knowledge base:\n${knowledge}`,
       isCallback
         ? `Context: you placed this call to ${call.receiverNumber} to return a call from them that went unanswered a few minutes ago. Treat them as the caller: find out why they rang and take a message.`
-        : call.direction === 'outbound' && call.metadata?.message
+        : call.metadata?.callerName
+          ? `The caller is ${call.metadata.callerName}, saved in contacts, calling from ${call.callerNumber}.`
+          : call.direction === 'outbound' && call.metadata?.message
           ? `Context: you placed this call to ${call.receiverNumber} to pass on this message from the user you work for, and have already said it: "${call.metadata.message}". Repeat it if asked, take any reply, and end the call once they acknowledge it.`
           : `Caller's number as dialled: ${call.callerNumber}`,
       `Conversation so far:\n${flatten(transcript.turns ?? [])}`,
@@ -295,7 +369,7 @@ export const callConversationService = {
     const res = await aiGateway.generateStructuredOutput(turnSchema, prompt, {
       userId: call.userId,
       requestId,
-      systemInstruction: SYSTEM_INSTRUCTION,
+      systemInstruction: call.metadata?.ownerName ? personalInstruction(call.metadata.ownerName) : SYSTEM_INSTRUCTION,
       thinkingLevel: 'LOW',
       operation: 'callConversation.turn',
     });

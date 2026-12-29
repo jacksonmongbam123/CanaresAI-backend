@@ -13,6 +13,7 @@ const KIND_LABEL = {
   friend: 'Friend request',
   task: 'New task',
   general: 'Reminder',
+  urgent_call: 'Urgent call',
 };
 
 function formatWhen(at, timezone) {
