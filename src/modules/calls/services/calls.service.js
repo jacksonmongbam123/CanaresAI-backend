@@ -20,6 +20,7 @@ import { recordingLink, withRecording } from './recordings.js';
 import { decryptSensitiveText } from '../../../utils/crypto.js';
 import { phoneLookupCandidates, toDialablePhoneNumber } from '../../../utils/phone.js';
 import { UserRepository } from '../../auth/auth.repository.js';
+import { logger } from '../../../utils/logger.js';
 import {
   CallContactRepository,
   CallEventRepository,
@@ -90,12 +91,30 @@ async function findSettingsByForwardedFrom(forwardedFrom) {
 /**
  * Carriers often drop ForwardedFrom, above all on international forwarding. On the
  * shared assistant number, if just one account has "cover my own number" on, the
- * call can only be theirs.
+ * call can only be theirs. Accounts that could not have turned it on today (not
+ * active, or no confirmed mobile number) do not make that choice ambiguous.
  */
 async function findSoleCoveredSettings(calledNumber) {
   if (!calledNumber || ![env.TWILIO_PHONE_NUMBER, env.PLIVO_PHONE_NUMBER].includes(calledNumber)) return null;
-  const covered = await CallSettingsRepository.findMany({ personalCallBackupEnabled: true }, { limit: 2 });
-  return covered.length === 1 ? covered[0] : null;
+  const covered = await CallSettingsRepository.findMany({ personalCallBackupEnabled: true }, { limit: 50 });
+  if (covered.length <= 1) return covered[0] ?? null;
+
+  const eligible = [];
+  for (const settings of covered) {
+    const user = await UserRepository.findById(String(settings.userId));
+    if (user?.status === 'active' && user.phoneVerified) eligible.push(settings);
+  }
+  return eligible.length === 1 ? eligible[0] : null;
+}
+
+/** Why a call could not be tied to an account, for the log. No phone numbers in it. */
+async function logUnmatchedCall(calledNumber, forwardedFrom) {
+  const covered = await CallSettingsRepository.findMany({ personalCallBackupEnabled: true }, { limit: 50 });
+  logger.warn('Incoming call did not match any account', {
+    accountsWithCoverOn: covered.length,
+    hasForwardedFrom: Boolean(forwardedFrom),
+    calledNumberIsAssistantNumber: [env.TWILIO_PHONE_NUMBER, env.PLIVO_PHONE_NUMBER].includes(calledNumber),
+  });
 }
 
 /** What someone hears when the assistant rings them back about a call the user did not take. */
@@ -634,6 +653,7 @@ export const callsService = {
         : await findSoleCoveredSettings(calledNumber));
 
     if (!matchedSettings) {
+      await logUnmatchedCall(calledNumber, forwardedFrom);
       return {
         deduplicated: false,
         twiml: telephonyAdapter.buildVoiceGreetingTwiml(
