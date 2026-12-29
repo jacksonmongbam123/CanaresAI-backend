@@ -72,7 +72,7 @@ function forwardsDeclinedCalls() {
 
 /** The number call-backs are placed from, or null when nothing can place them. */
 function callbackNumberFor(settings) {
-  if (plivoRestAdapter.isConfigured()) return env.PLIVO_PHONE_NUMBER;
+  // Every outbound call goes through Twilio; Plivo only receives forwarded calls.
   if (!twilioRestAdapter.isConfigured()) return null;
   return settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER || null;
 }

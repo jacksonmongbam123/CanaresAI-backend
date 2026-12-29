@@ -6,7 +6,6 @@ import { QUEUES, SOCKET_EVENTS } from '../../../constants/events.js';
 import { enqueueJob } from '../../../queues/producers/job.producer.js';
 import { telephonyAdapter } from '../../../services/telephony/telephony.adapter.js';
 import { twilioRestAdapter } from '../../../services/telephony/twilioRest.adapter.js';
-import { plivoRestAdapter } from '../../../services/telephony/plivo.adapter.js';
 import { notificationService } from '../../../services/email/notification.service.js';
 import { emitToUser } from '../../../sockets/events.js';
 import { WebhookEventRepository } from '../../admin/admin.repository.js';
@@ -375,33 +374,26 @@ export const callsService = {
       throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'phoneNumber is required');
     }
 
-    // Through the Plivo (Indian) number when there is one, otherwise Twilio.
-    const viaPlivo = plivoRestAdapter.canCall(phoneNumber);
-    const provider = viaPlivo ? plivoRestAdapter : twilioRestAdapter;
-    const hooks = viaPlivo ? 'plivo' : 'telephony';
-    if (!provider.isConfigured()) {
-      throw new AppError(503, ERROR_CODES.SERVICE_UNAVAILABLE, 'No phone provider is configured for call-backs.');
+    // Outbound calls always go through Twilio; the Plivo number only receives forwarded calls.
+    if (!twilioRestAdapter.isConfigured()) {
+      throw new AppError(503, ERROR_CODES.SERVICE_UNAVAILABLE, 'Twilio is not configured for call-backs.');
     }
     const settings = await CallSettingsRepository.findOne({ userId });
-    const from = viaPlivo ? env.PLIVO_PHONE_NUMBER : settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER;
+    const from = settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER;
     if (!from) {
-      throw new AppError(
-        400,
-        ERROR_CODES.VALIDATION_ERROR,
-        'No outbound number configured. Set PLIVO_PHONE_NUMBER or TWILIO_PHONE_NUMBER.'
-      );
+      throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'No outbound number configured. Set TWILIO_PHONE_NUMBER.');
     }
 
-    const placed = await provider.createCall({
+    const placed = await twilioRestAdapter.createCall({
       to: phoneNumber,
       from,
-      url: new URL(`/api/v1/webhooks/${hooks}/incoming`, env.APP_URL).toString(),
-      statusCallback: new URL(`/api/v1/webhooks/${hooks}/status`, env.APP_URL).toString(),
+      url: webhookUrl(env.APP_URL, 'incoming'),
+      statusCallback: webhookUrl(env.APP_URL, 'status'),
     });
 
     const call = await CallRepository.create({
       userId,
-      provider: viaPlivo ? 'plivo' : 'twilio',
+      provider: 'twilio',
       providerCallId: placed.sid,
       callerNumber: from,
       receiverNumber: phoneNumber,
