@@ -1,5 +1,9 @@
+import { koyalEnabled, withHumanVoice } from '../../../services/telephony/koyal.js';
 import { sendSuccess } from '../../../utils/response.js';
 import { callsService } from '../services/calls.service.js';
+
+/** Speaks the call's lines with Koyal where it is set up. */
+const voiced = (twiml, url) => (koyalEnabled() ? withHumanVoice(twiml, url) : twiml);
 
 export const callsController = {
   async list(req, res, next) {
@@ -112,7 +116,7 @@ export const callsController = {
         signatureHeader: req.header('x-twilio-signature'),
         payload: req.body || {},
       });
-      res.type('text/xml').status(200).send(result.twiml);
+      res.type('text/xml').status(200).send(await voiced(result.twiml, fullUrl));
     } catch (err) {
       next(err);
     }
@@ -127,7 +131,7 @@ export const callsController = {
         payload: req.body || {},
         requestId: req.requestId,
       });
-      res.type('text/xml').status(200).send(result.twiml);
+      res.type('text/xml').status(200).send(await voiced(result.twiml, fullUrl));
     } catch (err) {
       next(err);
     }

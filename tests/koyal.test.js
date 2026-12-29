@@ -45,3 +45,12 @@ describe('Koyal voice', () => {
     assert.deepEqual(['Hi', 'आप', 'ನೀವು', 'நீங்கள்'].map(languageOf), ['en', 'hi', 'kn', 'ta']);
   });
 });
+
+describe('Koyal on Twilio calls', () => {
+  it('replaces <Say> inside <Gather> with <Play>', async () => {
+    globalThis.fetch = async () => new Response(Buffer.from('RIFF'));
+    const twiml = '<Response><Gather input="speech"><Say voice="Polly.Aditi" language="en-IN">Your reminder</Say></Gather></Response>';
+    const out = await withHumanVoice(twiml, 'https://api.example.com/api/v1/webhooks/telephony/incoming');
+    assert.match(out, /<Gather input="speech"><Play>https:\/\/api\.example\.com\/api\/v1\/webhooks\/plivo\/tts\/[0-9a-f]+\.wav<\/Play><\/Gather>/);
+  });
+});

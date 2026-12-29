@@ -1,7 +1,7 @@
 /**
- * Plivo's Koyal voice for calls on the Plivo number: each spoken line is
+ * Plivo's Koyal voice for calls on either provider: each spoken line is
  * generated first and played as audio. A line that cannot be generated keeps
- * its <Speak>, so a call never goes quiet because of this.
+ * its <Speak> or <Say>, so a call never goes quiet because of this.
  */
 import { env } from '../../../config/env.js';
 import { logger } from '../../utils/logger.js';
@@ -79,12 +79,12 @@ async function generate(text) {
 const unescapeXml = (s) =>
   s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 
-/** Swaps every <Speak> for generated audio; `otherwise` handles a line that could not be generated. */
+/** Swaps every Plivo <Speak> and Twilio <Say> for generated audio; `otherwise` handles a line that could not be generated. */
 export async function withHumanVoice(xml, requestUrl, otherwise = (line) => line) {
-  const pattern = /<Speak\b[^>]*>([\s\S]*?)<\/Speak>/g;
+  const pattern = /<(Speak|Say)\b[^>]*>([\s\S]*?)<\/\1>/g;
   const lines = [...xml.matchAll(pattern)];
   const replaced = await Promise.all(
-    lines.map(async ([line, inner]) => {
+    lines.map(async ([line, , inner]) => {
       try {
         const id = storeClip(await generate(unescapeXml(inner)));
         return `<Play>${new URL(`/api/v1/webhooks/plivo/tts/${id}.wav`, requestUrl)}</Play>`;
