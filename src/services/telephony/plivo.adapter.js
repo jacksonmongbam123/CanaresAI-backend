@@ -110,7 +110,7 @@ function listenByRecording(xml) {
 }
 
 /** Speaks text in scripts Plivo's voice cannot read from audio generated for it. */
-function speakAnyLanguage(xml, requestUrl) {
+export function speakAnyLanguage(xml, requestUrl) {
   return xml.replace(/<Speak\b([^>]*)>([\s\S]*?)<\/Speak>/g, (whole, attrs, inner) => {
     if (needsGeneratedVoice(inner)) {
       const id = prepareClip(unescapeXml(inner));
@@ -121,7 +121,7 @@ function speakAnyLanguage(xml, requestUrl) {
 }
 
 /** Translates the TwiML this app generates (and only that) into Plivo XML. */
-export function toPlivoXml(twiml, { requestUrl }) {
+export function toPlivoXml(twiml, { requestUrl, keepSpeak = false }) {
   const voice = env.PLIVO_VOICE;
   const language = env.TELEPHONY_LANGUAGE;
   const listen = (action, lang = language) =>
@@ -149,5 +149,7 @@ export function toPlivoXml(twiml, { requestUrl }) {
       .replace(/<Dial>([^<]*)<\/Dial>/g, '<Dial><Number>$1</Number></Dial>')
   );
   if (!multilingualCalls()) return xml;
-  return speakAnyLanguage(listenByRecording(xml), requestUrl);
+  const listening = listenByRecording(xml);
+  // keepSpeak: the caller voices the lines itself (see koyal.js).
+  return keepSpeak ? listening : speakAnyLanguage(listening, requestUrl);
 }

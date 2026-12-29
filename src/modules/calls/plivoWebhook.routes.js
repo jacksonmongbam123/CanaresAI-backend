@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import { AppError, ERROR_CODES } from '../../constants/errors.js';
 import { webhookRateLimiter } from '../../middleware/rateLimit.js';
-import { PLIVO_VERIFIED, toPlivoXml, toTwilioPayload, verifyPlivoSignature } from '../../services/telephony/plivo.adapter.js';
+import { PLIVO_VERIFIED, speakAnyLanguage, toPlivoXml, toTwilioPayload, verifyPlivoSignature } from '../../services/telephony/plivo.adapter.js';
 import { getClip, hearCaller, multilingualCalls } from '../../services/telephony/callSpeech.js';
+import { koyalEnabled, withHumanVoice } from '../../services/telephony/koyal.js';
 import { logger } from '../../utils/logger.js';
 import { CallRepository } from './calls.repository.js';
 import { callsService } from './services/calls.service.js';
@@ -46,8 +47,13 @@ function handle(method) {
         payload,
         requestId: req.requestId,
       });
-      if (result?.twiml) res.type('text/xml').status(200).send(toPlivoXml(result.twiml, { requestUrl: url }));
-      else res.status(200).end();
+      if (!result?.twiml) return res.status(200).end();
+      const human = koyalEnabled();
+      let xml = toPlivoXml(result.twiml, { requestUrl: url, keepSpeak: human });
+      if (human) {
+        xml = await withHumanVoice(xml, url, (line) => (multilingualCalls() ? speakAnyLanguage(line, url) : line));
+      }
+      res.type('text/xml').status(200).send(xml);
     } catch (err) {
       next(err);
     }

@@ -70,16 +70,22 @@ export function pcmToWav(pcm, sampleRate = 24_000) {
 }
 
 /** Starts generating straight away and returns the id Plivo will fetch it by. */
-export function prepareClip(text) {
+function keep(audio) {
   const id = crypto.randomBytes(24).toString('hex');
+  clips.set(id, audio);
+  setTimeout(() => clips.delete(id), CLIP_LIFETIME_MS).unref();
+  return id;
+}
+
+export const storeClip = (wav) => keep(Promise.resolve(wav));
+
+export function prepareClip(text) {
   const audio = geminiAdapter.synthesizeSpeech(text, process.env.CALL_TTS_VOICE || 'Kore').then((res) => {
     if (!res.output) throw new Error('No audio was generated');
     return pcmToWav(Buffer.from(res.output, 'base64'));
   });
   audio.catch((err) => logger.warn('Could not generate call audio', { error: err.message }));
-  clips.set(id, audio);
-  setTimeout(() => clips.delete(id), CLIP_LIFETIME_MS).unref();
-  return id;
+  return keep(audio);
 }
 
 export const getClip = (id) => clips.get(id) ?? null;
