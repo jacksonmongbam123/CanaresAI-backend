@@ -1,6 +1,7 @@
 import { WebSocketServer } from 'ws';
 import { callConversationService } from '../modules/calls/services/callConversation.service.js';
 import { logger } from '../utils/logger.js';
+import { initPlivoStreamServer, STREAM_PATH } from './plivoStream.ws.js';
 
 /**
  * Bridge for Twilio Conversation Relay (the 'relay' voiceEngine option).
@@ -15,7 +16,18 @@ import { logger } from '../utils/logger.js';
  * this also uses for the regular <Gather> path.
  */
 export function initRelayWebSocketServer(httpServer) {
-  const wss = new WebSocketServer({ server: httpServer, path: '/ws/telephony/relay' });
+  // Two call sockets share the server: each takes only its own path (a second
+  // `server:` socket server would refuse the other's connections).
+  const wss = new WebSocketServer({ noServer: true });
+  const plivo = initPlivoStreamServer();
+  httpServer.on('upgrade', (req, socket, head) => {
+    const { pathname } = new URL(req.url, 'http://localhost');
+    if (pathname === '/ws/telephony/relay') {
+      wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+    } else if (pathname === STREAM_PATH) {
+      plivo.upgrade(req, socket, head);
+    }
+  });
 
   wss.on('connection', (ws) => {
     let callSid = null;

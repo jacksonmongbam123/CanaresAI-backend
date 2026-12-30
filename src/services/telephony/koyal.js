@@ -49,7 +49,7 @@ export async function voiceFor(language) {
 
 const cache = new Map();
 
-async function generate(text) {
+export async function koyalWav(text) {
   const voiceId = await voiceFor(languageOf(text));
   const key = `${voiceId}:${text}`;
   if (cache.has(key)) return cache.get(key);
@@ -78,7 +78,7 @@ async function generate(text) {
 
 /** One line in the Koyal voice for the app; returns the id its audio is served under for a few minutes. */
 export async function speechClip(text) {
-  return storeClip(await generate(text));
+  return storeClip(await koyalWav(text));
 }
 
 const unescapeXml = (s) =>
@@ -91,7 +91,7 @@ export async function withHumanVoice(xml, requestUrl, otherwise = (line) => line
   const replaced = await Promise.all(
     lines.map(async ([line, , inner]) => {
       try {
-        const id = storeClip(await generate(unescapeXml(inner)));
+        const id = storeClip(await koyalWav(unescapeXml(inner)));
         return `<Play>${new URL(`/api/v1/webhooks/plivo/tts/${id}.wav`, requestUrl)}</Play>`;
       } catch (err) {
         logger.warn('Koyal voice unavailable; using the standard voice', { error: err.message });

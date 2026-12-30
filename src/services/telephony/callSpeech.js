@@ -29,14 +29,18 @@ export async function hearCaller(recordingUrl, { userId, requestId } = {}) {
       await new Promise((resolve) => setTimeout(resolve, 600));
     }
   }
+  return transcribeTurn(audio, 'audio/mpeg', { userId, requestId });
+}
+
+export async function transcribeTurn(audio, mimeType, { userId, requestId } = {}) {
   const base64 = audio.toString('base64');
   try {
-    const res = await groqAdapter.transcribeAudio(base64, 'audio/mpeg', { detectLanguage: true });
+    const res = await groqAdapter.transcribeAudio(base64, mimeType, { detectLanguage: true });
     return { text: String(res.output || '').trim(), language: res.language || '' };
   } catch (err) {
     logger.warn('Whisper could not transcribe a call turn; trying the next provider', { error: err.message });
     const res = await aiGateway.transcribeAudio(
-      { base64, mimeType: 'audio/mpeg' },
+      { base64, mimeType },
       { userId, requestId, operation: 'callConversation.hear', prompt: HEAR_PROMPT }
     );
     return { text: String(res.output || '').trim(), language: '' };

@@ -1,0 +1,108 @@
+// Live audio on forwarded calls: finding the caller's words, answering them, ending.
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { after, before, describe, it } from 'node:test';
+import { startHarness } from './helpers/harness.js';
+
+let h;
+let vad;
+let stream;
+let plivo;
+
+before(async () => {
+  h = await startHarness();
+  vad = await import('../src/services/telephony/voiceActivity.js');
+  stream = await import('../src/sockets/plivoStream.ws.js');
+  plivo = await import('../src/services/telephony/plivo.adapter.js');
+});
+after(async () => {
+  await h.stop();
+});
+
+const tone = (ms, loudness) => {
+  const pcm = Buffer.alloc(ms * 16);
+  for (let i = 0; i < pcm.length / 2; i += 1) pcm.writeInt16LE(Math.round(Math.sin(i / 3) * loudness), i * 2);
+  return vad.pcmToMulaw(pcm);
+};
+
+describe('call audio', () => {
+  it('survives mu-law and back', () => {
+    for (const value of [-30000, -900, 0, 900, 30000]) {
+      const pcm = Buffer.alloc(2);
+      pcm.writeInt16LE(value);
+      const back = vad.mulawToPcm(vad.pcmToMulaw(pcm)).readInt16LE();
+      assert.ok(Math.abs(back - value) <= Math.abs(value) * 0.05 + 16, `${value} came back as ${back}`);
+    }
+  });
+
+  it('hands over one utterance after the set silence, and ignores a click', () => {
+    const heard = [];
+    const detector = vad.createSpeechDetector({ silenceMs: 700, onUtterance: (a) => heard.push(a) });
+    detector.push(tone(500, 0));
+    detector.push(tone(60, 8000));
+    detector.push(tone(1000, 0));
+    assert.equal(heard.length, 0);
+    detector.push(tone(800, 8000));
+    detector.push(tone(600, 0));
+    assert.equal(heard.length, 0);
+    detector.push(tone(200, 0));
+    assert.equal(heard.length, 1);
+  });
+
+  it('keeps the recording step as the fallback after <Stream>', () => {
+    const twiml = '<Response><Gather action="https://x.test/api/v1/webhooks/telephony/gather"><Say>Hi</Say></Gather><Redirect>https://x.test/api/v1/webhooks/telephony/gather?noinput=1</Redirect></Response>';
+    const xml = plivo.toPlivoXml(twiml, { requestUrl: 'https://x.test/api/v1/webhooks/plivo/incoming', keepSpeak: true });
+    const out = stream.withStream(xml, 'https://x.test/api/v1/webhooks/plivo/incoming', 'abc');
+    assert.match(out, /<Stream bidirectional="true" keepCallAlive="true"[^>]*>wss:\/\/x\.test\/ws\/telephony\/plivo\?call=abc&amp;t=[0-9a-f]{64}<\/Stream>/);
+    assert.match(out, /plivo\/stream-ended<\/Redirect>/);
+    assert.doesNotMatch(out, /<Record action/);
+  });
+
+  it('closes a socket for a call it does not know', async () => {
+    const ws = new EventEmitter();
+    let closed = false;
+    Object.assign(ws, { readyState: 1, send() {}, close: () => (closed = true) });
+    stream.handleStream(ws, 'no-such-call');
+    ws.emit('message', JSON.stringify({ event: 'start', start: { streamId: 's1' } }));
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(closed, true);
+    ws.emit('close');
+  });
+
+  it('answers what the caller says and hangs up after goodbye', async (t) => {
+    Object.assign(process.env, { GROQ_API_KEY: process.env.GROQ_API_KEY || 'test-groq' });
+    const { groqAdapter } = await import('../src/services/ai/groq.adapter.js');
+    const { env } = await import('../config/env.js');
+    const { CallRepository } = await import('../src/modules/calls/calls.repository.js');
+    env.PLIVO_AUTH_ID ||= 'MA_TEST';
+    env.PLIVO_AUTH_TOKEN ||= 'token';
+    t.mock.method(groqAdapter, 'transcribeAudio', async () => ({ output: 'that is all, goodbye', language: 'english' }));
+    const real = globalThis.fetch;
+    t.mock.method(globalThis, 'fetch', async (url, opts) => {
+      const to = String(url);
+      if (to.endsWith('/TTS/Voices/')) return Response.json([{ voice_id: 'v1', name: 'prerna', languages: ['en'] }]);
+      if (to.endsWith('/TTS/')) return new Response(Buffer.concat([Buffer.from('RIFF....WAVEdata....'), Buffer.alloc(320)]));
+      return real(url, opts);
+    });
+    await CallRepository.create({
+      userId: 'u-stream', provider: 'twilio', providerCallId: 'stream-1', direction: 'inbound', status: 'in_progress',
+      callerNumber: '+919000000001', receiverNumber: '+912200000000', metadata: { ownerName: 'Asha' },
+      startedAt: new Date().toISOString(),
+    });
+    const ws = new EventEmitter();
+    const sent = [];
+    const ended = new Promise((resolve) => {
+      Object.assign(ws, { readyState: 1, send: (m) => sent.push(JSON.parse(m)), close: resolve });
+      stream.handleStream(ws, 'stream-1', { end: async () => {} });
+    });
+    const media = (audio) => ws.emit('message', JSON.stringify({ event: 'media', media: { payload: audio.toString('base64') } }));
+    ws.emit('message', JSON.stringify({ event: 'start', start: { streamId: 's1' } }));
+    await new Promise((r) => setTimeout(r, 100));
+    media(tone(800, 8000));
+    media(tone(900, 0));
+    await ended;
+    assert.ok(sent.some((m) => m.event === 'playAudio' && m.media.contentType === 'audio/x-mulaw'));
+    assert.deepEqual(stream.takeEnding('stream-1'), { hangUp: true });
+    ws.emit('close');
+  });
+});
