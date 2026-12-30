@@ -55,4 +55,14 @@ describe('calls for events', () => {
     await check();
     assert.equal(placed.filter((c) => c.to === '+919000000002').length, 0);
   });
+
+  it('does not ring when "Get a call back" is off', async () => {
+    const user = await userWithPhone('+919000000003');
+    await h.api('POST', '/calendar/events', {
+      token: user.token,
+      body: { title: 'Quiet one', startAt: soon(), endAt: later(), timezone: 'Asia/Kolkata', callEscalationEnabled: false },
+    });
+    await check();
+    assert.equal(placed.filter((c) => c.to === '+919000000003').length, 0);
+  });
 });

@@ -139,6 +139,7 @@ export function registerCalendarTools() {
       startAt: z.string().datetime({ offset: true }),
       endAt: z.string().datetime({ offset: true }),
       timezone: z.string().min(1),
+      callEscalationEnabled: z.boolean().optional().describe('Set false only if the user says not to call them.'),
     }),
     async handler(ctx, args) {
       const result = await calendarService.createEvent(ctx.userId, args);
@@ -175,6 +176,7 @@ export function registerCalendarTools() {
       startAt: z.string().datetime({ offset: true }).optional(),
       endAt: z.string().datetime({ offset: true }).optional(),
       timezone: z.string().min(1).optional(),
+      callEscalationEnabled: z.boolean().optional().describe('Whether to ring the user before the event.'),
       status: z.enum(['confirmed', 'cancelled']).optional(),
     }),
     async handler(ctx, args) {

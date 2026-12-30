@@ -8,6 +8,7 @@ export const createEventSchema = z.object({
   endAt: z.string().datetime(),
   timezone: timezoneSchema.optional().default('UTC'),
   recurrenceRule: z.string().max(200).nullable().optional().default(null),
+  callEscalationEnabled: z.boolean().optional().default(true),
 });
 
 export const updateEventSchema = z.object({
@@ -18,6 +19,7 @@ export const updateEventSchema = z.object({
   timezone: timezoneSchema.optional(),
   recurrenceRule: z.string().max(200).nullable().optional(),
   status: z.enum(['confirmed', 'cancelled']).optional(),
+  callEscalationEnabled: z.boolean().optional(),
 });
 
 export const connectGoogleNativeSchema = z.object({

@@ -35,6 +35,8 @@ const calendarEventSchema = new Schema(
     // handed off to Google rather than expanded locally (see createEvent),
     // so only the stored occurrence's own startAt is ever reminded about.
     reminderSentAt: { type: Date, default: null },
+    // "Get a call back": ring the user's mobile before the event starts.
+    callEscalationEnabled: { type: Boolean, default: true },
   },
   { timestamps: true }
 );

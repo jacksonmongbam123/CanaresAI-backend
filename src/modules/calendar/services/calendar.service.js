@@ -147,6 +147,7 @@ export const calendarService = {
       recurrenceRule: input.recurrenceRule ?? null,
       exceptions: [],
       reminderSentAt: null,
+      callEscalationEnabled: input.callEscalationEnabled !== false,
       status: 'confirmed',
     });
 

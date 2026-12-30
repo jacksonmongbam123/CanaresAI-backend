@@ -31,6 +31,8 @@ async function hasMatchingReminder(event) {
 
 /** Rings the user's own mobile about an event that is about to start. */
 async function callAboutEvent(event) {
+  // Events saved before the switch existed have no value, and still ring.
+  if (event.callEscalationEnabled === false) return;
   if (isAllDay(event) || (await hasMatchingReminder(event))) return;
 
   const user = await UserRepository.findById(event.userId);
