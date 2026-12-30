@@ -102,10 +102,12 @@ const unescapeXml = (s) =>
  * re-prompted like any other missed reply.
  */
 function listenByRecording(xml) {
+  // Seconds of silence that end a reply: each one is dead air before the answer.
+  const silence = Number(process.env.CALL_SILENCE_SECONDS) || 2;
   return xml.replace(
     /<GetInput\b[^>]*>\s*([\s\S]*?)\s*<\/GetInput>\s*<Redirect method="POST">([^<]*)<\/Redirect>/g,
     (_, prompt, url) =>
-      `${prompt}\n  <Record action="${url}" method="POST" fileFormat="mp3" timeout="3" maxLength="30" playBeep="false" redirect="true" />\n  <Redirect method="POST">${url}</Redirect>`
+      `${prompt}\n  <Record action="${url}" method="POST" fileFormat="mp3" timeout="${silence}" maxLength="30" playBeep="false" redirect="true" />\n  <Redirect method="POST">${url}</Redirect>`
   );
 }
 

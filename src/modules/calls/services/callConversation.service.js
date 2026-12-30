@@ -371,6 +371,8 @@ export const callConversationService = {
       requestId,
       systemInstruction: call.metadata?.ownerName ? personalInstruction(call.metadata.ownerName) : SYSTEM_INSTRUCTION,
       thinkingLevel: 'LOW',
+      // The fast model is weak in most Indian languages, so those stay with the usual one.
+      live: !spokenLanguage || /^(unknown|en|english|hi|hindi)$/i.test(spokenLanguage),
       operation: 'callConversation.turn',
     });
     return res.output;

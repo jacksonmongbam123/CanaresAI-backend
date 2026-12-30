@@ -206,6 +206,7 @@ export const appointmentConversationService = {
           requestId,
           systemInstruction: systemInstruction(appointment),
           thinkingLevel: 'LOW',
+        live: true,
           operation: 'appointmentConversation.turn',
         }
       );

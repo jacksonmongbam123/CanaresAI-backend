@@ -109,6 +109,36 @@ async function withProviderFallback(operation, call) {
  * each one gets this long; a provider that hung goes to the back of the queue for a
  * few minutes, so the following turns do not wait on it again.
  */
+/**
+ * A live phone call cannot wait: Groq answers in about a second, so it is asked
+ * first whatever AI_PROVIDER says, and the other is tried if it fails or hangs.
+ */
+export const liveLimits = { firstTryMs: 3_500 };
+
+async function withLiveFallback(operation, call) {
+  const providers = textProviders().sort((a, b) => Number(b.name === 'groq') - Number(a.name === 'groq'));
+  if (providers.length < 2) return withProviderFallback(operation, call);
+  const [first, second] = providers;
+  let timer;
+  try {
+    return await Promise.race([
+      call(first.adapter),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timed out')), liveLimits.firstTryMs);
+      }),
+    ]);
+  } catch (err) {
+    logger.warn('Fast AI provider did not answer a live call turn; using the other', {
+      operation,
+      provider: first.name,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return call(second.adapter);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export const turnLimits = { firstTryMs: 25_000, cooldownMs: 5 * 60_000 };
 const slowUntil = new Map();
 
@@ -210,7 +240,9 @@ export const aiGateway = {
       ? await withFileReader(options.inlineParts, operation, (adapter) =>
           adapter.generateStructuredOutput(schema, input, options)
         )
-      : await withProviderFallback(operation, (adapter) => adapter.generateStructuredOutput(schema, input, options));
+      : await (options.live ? withLiveFallback : withProviderFallback)(operation, (adapter) =>
+          adapter.generateStructuredOutput(schema, input, options)
+        );
     await recordUsage(res, operation, options);
     return res;
   },

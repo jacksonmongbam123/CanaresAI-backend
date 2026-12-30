@@ -82,7 +82,7 @@ export const telephonyAdapter = {
     const say = prompt ? sayTag(prompt, { voice, language }) : '';
     const gather = [
       `<Gather input="speech" action="${escapeXml(actionUrl)}" method="POST"`,
-      ` speechTimeout="auto" speechModel="phone_call" timeout="${Number(timeoutSeconds)}"`,
+      ` speechTimeout="1" speechModel="phone_call" timeout="${Number(timeoutSeconds)}"`,
       ` language="${escapeXml(language)}">`,
     ].join('');
     // A preamble sits outside <Gather>, so the callee's "hello?" cannot cut it off.

@@ -29,6 +29,8 @@ function handle(method) {
       }
 
       const payload = toTwilioPayload(req.body);
+      const started = Date.now();
+      let heardAt = started;
       // A recorded reply takes the place of Plivo's own speech recognition.
       if (method === 'handleGatherWebhook' && multilingualCalls() && req.body?.RecordUrl) {
         try {
@@ -39,6 +41,7 @@ function handle(method) {
           logger.warn('Could not hear a call turn', { error: err.message, requestId: req.requestId });
           payload.SpeechResult = '';
         }
+        heardAt = Date.now();
       }
 
       const result = await callsService[method]({
@@ -48,11 +51,20 @@ function handle(method) {
         requestId: req.requestId,
       });
       if (!result?.twiml) return res.status(200).end();
+      const repliedAt = Date.now();
       const human = koyalEnabled();
       let xml = toPlivoXml(result.twiml, { requestUrl: url, keepSpeak: human });
       if (human) {
         xml = await withHumanVoice(xml, url, (line) => (multilingualCalls() ? speakAnyLanguage(line, url) : line));
       }
+      // Where the pause on a call goes, to be read in the server log.
+      logger.info('Call turn timing', {
+        step: method,
+        hearMs: heardAt - started,
+        replyMs: repliedAt - heardAt,
+        voiceMs: Date.now() - repliedAt,
+        requestId: req.requestId,
+      });
       res.type('text/xml').status(200).send(xml);
     } catch (err) {
       next(err);

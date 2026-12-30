@@ -173,7 +173,7 @@ describe('telephony adapter', () => {
       noInputUrl: 'https://x.example/gather?noinput=1',
     });
     assert.ok(xml.includes('<Gather input="speech"'));
-    assert.ok(xml.includes('speechTimeout="auto"'));
+    assert.ok(xml.includes('speechTimeout="1"'));
     assert.ok(xml.includes('action="https://x.example/gather?a=1&amp;b=2"'));
     assert.ok(xml.includes('Tom &amp; &quot;Jerry&quot; &lt;b&gt;'));
     // Without this, silence falls off the end of the document and the call dies.
