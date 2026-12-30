@@ -10,6 +10,7 @@ import { groqAdapter } from '../ai/groq.adapter.js';
 import { geminiAdapter } from '../ai/gemini.adapter.js';
 import { logger } from '../../utils/logger.js';
 import { telephonyAdapter } from './telephony.adapter.js';
+import { HOLD_LINE, HOLD_LINE_HI } from '../../utils/phoneDeadline.js';
 
 export const multilingualCalls = () => process.env.CALL_MULTILINGUAL !== 'false';
 
@@ -52,10 +53,34 @@ export const languageName = (code) => (NAMES[code] ? NAMES[code][0].toUpperCase(
 
 /** The last language each call was held in: the best guess when a turn is misheard. */
 const spoken = new Map();
+/** Full English sentences heard in a row on a call held in another language. */
+const englishRun = new Map();
+const ASKS_FOR_ENGLISH = /\benglish\b|अंग्रेज़ी|अंग्रेजी|इंग्लिश/i;
+const ASKS_FOR_HINDI = /\bhindi\b|हिंदी|हिन्दी/i;
+
+/**
+ * One English sentence in the middle of another language is usually a mixed or
+ * misheard turn: the call changes over only when asked to, or on the second in a row.
+ */
+function settle(callId, language, text) {
+  const before = spoken.get(callId);
+  if (ASKS_FOR_ENGLISH.test(text) && !ASKS_FOR_HINDI.test(text)) return 'en';
+  if (ASKS_FOR_HINDI.test(text) && callLanguages().includes('hi')) return 'hi';
+  if (language !== 'en' || !before || before === 'en') {
+    englishRun.delete(callId);
+    return language;
+  }
+  // "Okay", "yes", "thank you" do not count towards changing over.
+  if (text.split(/\s+/).length < 4) return before;
+  const run = (englishRun.get(callId) ?? 0) + 1;
+  englishRun.set(callId, run);
+  return run >= 2 ? 'en' : before;
+}
 export const callLanguageOf = (callId) => spoken.get(callId) ?? 'en';
 
 // The lines the assistant says without asking the model, so they do not break into English.
 const FIXED = {
+  hold: { en: HOLD_LINE, hi: HOLD_LINE_HI },
   stillThere: { en: 'Hello, are you still there?', hi: 'हेलो, क्या आप लाइन पर हैं?' },
   goodbye: { en: 'Goodbye.', hi: 'धन्यवाद, नमस्ते।' },
   sayAgain: { en: 'Sorry, could you say that again?', hi: 'माफ़ कीजिए, क्या आप दोबारा बोलेंगे?' },
@@ -75,7 +100,12 @@ const FIXED = {
 export const fixedLine = (key, callId) => FIXED[key][callLanguageOf(callId)] ?? FIXED[key].en;
 function remember(callId, language) {
   if (!callId) return;
-  if (!spoken.has(callId)) setTimeout(() => spoken.delete(callId), 60 * 60_000).unref();
+  if (!spoken.has(callId)) {
+    setTimeout(() => {
+      spoken.delete(callId);
+      englishRun.delete(callId);
+    }, 60 * 60_000).unref();
+  }
   spoken.set(callId, language);
 }
 
@@ -92,10 +122,10 @@ export async function transcribeTurn(audio, mimeType, { userId, requestId, callI
       res = await groqAdapter.transcribeAudio(base64, mimeType, { detectLanguage: true, language });
     }
     const text = String(res.output || '').trim();
-    // "Okay", "yes", "thank you" are said in the middle of any language: they do not switch the call to English.
-    const before = spoken.get(callId);
-    if (language === 'en' && before && before !== 'en' && text.split(/\s+/).length < 4) language = before;
-    if (text) remember(callId, language);
+    if (text) {
+      language = settle(callId, language, text);
+      remember(callId, language);
+    }
     return { text, language: NAMES[language] || '' };
   } catch (err) {
     logger.warn('Whisper could not transcribe a call turn; trying the next provider', { error: err.message });

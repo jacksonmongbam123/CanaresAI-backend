@@ -5,10 +5,10 @@ import { sendOwnerWhatsapp } from '../../../services/whatsapp/self-notify.js';
 import { QUEUES } from '../../../constants/events.js';
 import { enqueueJob } from '../../../queues/producers/job.producer.js';
 import { aiGateway } from '../../../services/ai/ai.gateway.js';
-import { callLanguages, fixedLine, languageName } from '../../../services/telephony/callSpeech.js';
+import { callLanguages, fixedLine, isDevanagari, languageName } from '../../../services/telephony/callSpeech.js';
 import { telephonyAdapter } from '../../../services/telephony/telephony.adapter.js';
 import { logger } from '../../../utils/logger.js';
-import { alreadyHeld, HOLD_LINE, SlowReplyError, withinPhoneDeadline } from '../../../utils/phoneDeadline.js';
+import { alreadyHeld, SlowReplyError, withinPhoneDeadline } from '../../../utils/phoneDeadline.js';
 import {
   CallKnowledgeBaseRepository,
   CallSettingsRepository,
@@ -49,7 +49,7 @@ const SYSTEM_INSTRUCTION = [
   '',
   'How to speak:',
   '- Your words are read aloud over a phone line. Reply in at most two short sentences.',
-  '- Plain spoken language, English unless told otherwise. No lists, no markdown, no emoji, no URLs, no email addresses.',
+  '- Plain spoken language, in the language the request names; English only if it names none. No lists, no markdown, no emoji, no URLs, no email addresses.',
   '- Read numbers out in a way that sounds natural when spoken.',
   '',
   'What you may say:',
@@ -74,7 +74,8 @@ const personalInstruction = (owner) =>
     '',
     'How to speak:',
     '- Your words are read aloud over a phone line. Warm, natural and at most two short sentences.',
-    '- Plain spoken language, English unless told otherwise. No lists, no markdown, no emoji, no URLs.',
+    '- Plain spoken language, in the language the request names; English only if it names none. No lists, no markdown, no emoji, no URLs.',
+    "- The example lines below are in English: say them in the caller's language.",
     '',
     'What to collect, only as much as needed, one question at a time:',
     "- the caller's name if you do not have it, why they are calling, whether it is urgent, and when to call back.",
@@ -269,8 +270,9 @@ export const callConversationService = {
     } catch (err) {
       if (err instanceof SlowReplyError && !alreadyHeld(transcript.turns)) {
         logger.warn('Call turn was too slow; asking the caller to repeat', { callId: String(call._id), requestId });
-        await appendTurns(transcript, [{ speaker: 'assistant', text: HOLD_LINE, timestampSeconds: 0 }]);
-        return { endCall: false, reply: HOLD_LINE };
+        const hold = fixedLine('hold', call.providerCallId);
+        await appendTurns(transcript, [{ speaker: 'assistant', text: hold, timestampSeconds: 0 }]);
+        return { endCall: false, reply: hold };
       }
       logger.error('Call conversation turn failed', {
         callId: String(call._id),
@@ -369,7 +371,7 @@ export const callConversationService = {
       .filter(Boolean)
       .join('\n\n');
 
-    const res = await aiGateway.generateStructuredOutput(turnSchema, prompt, {
+    const ask = (text) => aiGateway.generateStructuredOutput(turnSchema, text, {
       userId: call.userId,
       requestId,
       systemInstruction: call.metadata?.ownerName ? personalInstruction(call.metadata.ownerName) : SYSTEM_INSTRUCTION,
@@ -378,6 +380,11 @@ export const callConversationService = {
       live: !spokenLanguage || /^(unknown|en|english|hi|hindi)$/i.test(spokenLanguage),
       operation: 'callConversation.turn',
     });
+    let res = await ask(prompt);
+    // Checked before it is spoken: a Hindi call never gets an English reply.
+    if (/^(hi|hindi)$/i.test(spokenLanguage || '') && !isDevanagari(res.output?.reply || '')) {
+      res = await ask(`${prompt}\n\nThe reply must be in Hindi, written in Devanagari script, not in English.`);
+    }
     return res.output;
   },
 

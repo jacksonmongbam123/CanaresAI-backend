@@ -7,6 +7,8 @@ export const phoneDeadline = { modelMs: 9000 };
 
 export const HOLD_LINE = 'Sorry, one moment. Could you say that again?';
 
+export const HOLD_LINE_HI = 'माफ़ कीजिए, एक पल। क्या आप दोबारा बोलेंगे?';
+
 export class SlowReplyError extends Error {
   constructor() {
     super('The model did not reply in time for a phone call');
@@ -30,5 +32,6 @@ export async function withinPhoneDeadline(promise) {
 
 /** True when the assistant's last line was already the hold line, i.e. two slow turns running. */
 export function alreadyHeld(turns) {
-  return [...(turns ?? [])].reverse().find((t) => t.speaker === 'assistant')?.text === HOLD_LINE;
+  const last = [...(turns ?? [])].reverse().find((t) => t.speaker === 'assistant')?.text;
+  return last === HOLD_LINE || last === HOLD_LINE_HI;
 }

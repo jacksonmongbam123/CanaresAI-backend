@@ -121,11 +121,13 @@ describe('call audio', () => {
     assert.equal((await hear()).language, 'hindi');
     guess = 'urdu';
     assert.equal((await hear()).language, 'hindi');
+    // One English sentence does not move a Hindi call; a second in a row does.
     guess = 'english';
+    assert.equal((await hear()).language, 'hindi');
     assert.equal((await hear()).language, 'english');
     guess = 'tamil';
     assert.equal((await hear()).language, 'english');
-    assert.deepEqual(forced, [undefined, undefined, 'hi', undefined, 'hi', undefined, undefined, 'en']);
+    assert.deepEqual(forced, [undefined, undefined, 'hi', undefined, 'hi', undefined, undefined, undefined, 'en']);
   });
 
   it('stays in Hindi through a short English word and in its own fixed lines', async (t) => {
@@ -139,6 +141,8 @@ describe('call audio', () => {
     heard = { output: 'okay thank you', language: 'english' };
     assert.equal((await hear()).language, 'hindi');
     heard = { output: 'please ask him to call me back', language: 'english' };
+    assert.equal((await hear()).language, 'hindi');
+    heard = { output: 'can you speak English', language: 'english' };
     assert.equal((await hear()).language, 'english');
     assert.equal(fixedLine('stillThere', 'lang-2'), 'Hello, are you still there?');
   });
