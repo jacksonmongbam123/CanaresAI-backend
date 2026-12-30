@@ -35,7 +35,7 @@ function handle(method) {
       // A recorded reply takes the place of Plivo's own speech recognition.
       if (method === 'handleGatherWebhook' && multilingualCalls() && req.body?.RecordUrl) {
         try {
-          const heard = await hearCaller(req.body.RecordUrl, { requestId: req.requestId });
+          const heard = await hearCaller(req.body.RecordUrl, { requestId: req.requestId, callId: req.body.CallUUID });
           payload.SpeechResult = heard.text;
           payload.SpokenLanguage = heard.language || 'unknown';
         } catch (err) {

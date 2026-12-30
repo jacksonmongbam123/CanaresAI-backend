@@ -126,7 +126,7 @@ export function handleStream(ws, callUuid, { end = hangUp } = {}) {
   async function answer(mulaw) {
     if (closing || !call) return;
     const started = Date.now();
-    const heard = await transcribeTurn(pcmToWav(mulawToPcm(mulaw), 8000), 'audio/wav', { userId: call.userId });
+    const heard = await transcribeTurn(pcmToWav(mulawToPcm(mulaw), 8000), 'audio/wav', { userId: call.userId, callId: callUuid });
     if (!heard.text) return waitForCaller();
     missed = 0;
     const heardAt = Date.now();

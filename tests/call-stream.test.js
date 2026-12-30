@@ -105,4 +105,26 @@ describe('call audio', () => {
     assert.deepEqual(stream.takeEnding('stream-1'), { hangUp: true });
     ws.emit('close');
   });
+
+  it('keeps a misheard turn in an allowed language', async (t) => {
+    const { groqAdapter } = await import('../src/services/ai/groq.adapter.js');
+    const { transcribeTurn } = await import('../src/services/telephony/callSpeech.js');
+    const forced = [];
+    let guess = 'hindi';
+    t.mock.method(groqAdapter, 'transcribeAudio', async (_a, _m, options) => {
+      forced.push(options.language);
+      return { output: 'words', language: options.language ?? guess };
+    });
+    const hear = () => transcribeTurn(Buffer.from('a'), 'audio/wav', { callId: 'lang-1' });
+    assert.equal((await hear()).language, 'hindi');
+    guess = 'welsh';
+    assert.equal((await hear()).language, 'hindi');
+    guess = 'urdu';
+    assert.equal((await hear()).language, 'hindi');
+    guess = 'english';
+    assert.equal((await hear()).language, 'english');
+    guess = 'tamil';
+    assert.equal((await hear()).language, 'english');
+    assert.deepEqual(forced, [undefined, undefined, 'hi', undefined, 'hi', undefined, undefined, 'en']);
+  });
 });

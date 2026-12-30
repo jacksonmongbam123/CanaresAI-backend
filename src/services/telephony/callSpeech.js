@@ -18,7 +18,7 @@ const HEAR_PROMPT =
   'Output only those words, with no labels or translation. If nobody speaks, output nothing.';
 
 /** What the caller said and, where the recogniser reports it, in which language. */
-export async function hearCaller(recordingUrl, { userId, requestId } = {}) {
+export async function hearCaller(recordingUrl, { userId, requestId, callId } = {}) {
   let audio;
   // Plivo can announce a recording a moment before the file is readable.
   for (let attempt = 1; !audio; attempt += 1) {
@@ -29,19 +29,60 @@ export async function hearCaller(recordingUrl, { userId, requestId } = {}) {
       await new Promise((resolve) => setTimeout(resolve, 600));
     }
   }
-  return transcribeTurn(audio, 'audio/mpeg', { userId, requestId });
+  return transcribeTurn(audio, 'audio/mpeg', { userId, requestId, callId });
 }
 
-export async function transcribeTurn(audio, mimeType, { userId, requestId } = {}) {
+const NAMES = {
+  en: 'english', hi: 'hindi', kn: 'kannada', ta: 'tamil', te: 'telugu', ml: 'malayalam',
+  mr: 'marathi', bn: 'bengali', gu: 'gujarati', pa: 'punjabi', ur: 'urdu', ne: 'nepali',
+};
+// Whisper often hears spoken Hindi as one of these.
+const SOUNDS_LIKE_HINDI = ['ur', 'mr', 'ne', 'pa', 'sd'];
+const codeOf = (language) => {
+  const said = String(language || '').toLowerCase();
+  return Object.keys(NAMES).find((code) => code === said || NAMES[code] === said) ?? said;
+};
+
+/** The languages a call may be held in, from CALL_LANGUAGES ("en,hi" unless set). */
+export function callLanguages() {
+  const asked = String(process.env.CALL_LANGUAGES || '').split(',').map((s) => codeOf(s.trim())).filter((c) => NAMES[c]);
+  return asked.length ? asked : ['en', 'hi'];
+}
+export const languageName = (code) => (NAMES[code] ? NAMES[code][0].toUpperCase() + NAMES[code].slice(1) : code);
+
+/** The last language each call was held in: the best guess when a turn is misheard. */
+const spoken = new Map();
+function remember(callId, language) {
+  if (!callId) return;
+  if (!spoken.has(callId)) setTimeout(() => spoken.delete(callId), 60 * 60_000).unref();
+  spoken.set(callId, language);
+}
+
+export async function transcribeTurn(audio, mimeType, { userId, requestId, callId } = {}) {
   const base64 = audio.toString('base64');
+  const allowed = callLanguages();
   try {
-    const res = await groqAdapter.transcribeAudio(base64, mimeType, { detectLanguage: true });
-    return { text: String(res.output || '').trim(), language: res.language || '' };
+    let res = await groqAdapter.transcribeAudio(base64, mimeType, { detectLanguage: true });
+    let language = codeOf(res.language);
+    if (res.output && !allowed.includes(language)) {
+      // A short phone clip is easily mistaken for another language: hear it again in one we speak.
+      const usual = spoken.get(callId) ?? allowed[0];
+      language = allowed.includes('hi') && SOUNDS_LIKE_HINDI.includes(language) ? 'hi' : usual;
+      res = await groqAdapter.transcribeAudio(base64, mimeType, { detectLanguage: true, language });
+    }
+    const text = String(res.output || '').trim();
+    if (text) remember(callId, language);
+    return { text, language: NAMES[language] || '' };
   } catch (err) {
     logger.warn('Whisper could not transcribe a call turn; trying the next provider', { error: err.message });
     const res = await aiGateway.transcribeAudio(
       { base64, mimeType },
-      { userId, requestId, operation: 'callConversation.hear', prompt: HEAR_PROMPT }
+      {
+        userId,
+        requestId,
+        operation: 'callConversation.hear',
+        prompt: `${HEAR_PROMPT} The speaker is using ${allowed.map(languageName).join(' or ')}.`,
+      }
     );
     return { text: String(res.output || '').trim(), language: '' };
   }

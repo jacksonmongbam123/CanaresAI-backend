@@ -275,6 +275,8 @@ export const groqAdapter = {
     form.append('file', new Blob([Buffer.from(audioBase64, 'base64')], { type }), `audio.${extension || type.split('/')[1]}`);
 
     if (options.detectLanguage) form.append('response_format', 'verbose_json');
+    // ISO 639-1 code; fixes the language instead of letting Whisper guess it.
+    if (options.language) form.append('language', options.language);
 
     const res = await fetch(`${env.GROQ_BASE_URL}/audio/transcriptions`, {
       method: 'POST',

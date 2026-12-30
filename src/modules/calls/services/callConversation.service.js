@@ -5,6 +5,7 @@ import { sendOwnerWhatsapp } from '../../../services/whatsapp/self-notify.js';
 import { QUEUES } from '../../../constants/events.js';
 import { enqueueJob } from '../../../queues/producers/job.producer.js';
 import { aiGateway } from '../../../services/ai/ai.gateway.js';
+import { callLanguages, languageName } from '../../../services/telephony/callSpeech.js';
 import { telephonyAdapter } from '../../../services/telephony/telephony.adapter.js';
 import { logger } from '../../../utils/logger.js';
 import { alreadyHeld, HOLD_LINE, SlowReplyError, withinPhoneDeadline } from '../../../utils/phoneDeadline.js';
@@ -359,7 +360,7 @@ export const callConversationService = {
           : `Caller's number as dialled: ${call.callerNumber}`,
       `Conversation so far:\n${flatten(transcript.turns ?? [])}`,
       spokenLanguage
-        ? `The caller's last words were recognised as: ${spokenLanguage}. Reply in the language they actually used, written in its own script (Hindi in Devanagari, Kannada in Kannada script, and so on), even though the greeting was in English. Keep the intent and topic fields in English.`
+        ? `The caller's last words were recognised as: ${spokenLanguage}. Reply in ${/^unknown$/i.test(spokenLanguage) ? 'the language they used' : spokenLanguage}, using only ${callLanguages().map(languageName).join(' or ')} and never any other language. Write it in its own script (Hindi in Devanagari). Keep the intent and topic fields in English.`
         : '',
       'Give the next thing to say.',
     ]
