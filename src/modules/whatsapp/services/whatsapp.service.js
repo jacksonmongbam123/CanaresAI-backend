@@ -324,6 +324,29 @@ export const whatsappService = {
   },
 
   /**
+   * A reminder typed into the chat screen. It goes out from the Twilio number on
+   * the approved reminder template, so it reaches someone who has never written
+   * in. The template takes the words as {{1}}, which may not hold line breaks.
+   */
+  async sendReminder(userId, to, text) {
+    const templateName = env.TWILIO_WHATSAPP_REMINDER_CONTENT_SID;
+    if (!templateName) {
+      throw new AppError(
+        409,
+        ERROR_CODES.CONFLICT,
+        'The reminder template is not set up. Add TWILIO_WHATSAPP_REMINDER_CONTENT_SID on the server.'
+      );
+    }
+    return this.sendMessage(userId, {
+      to,
+      templateName,
+      components: { 1: text.replace(/\s+/g, ' ').trim() },
+      provider: 'twilio',
+      forceProvider: true,
+    });
+  },
+
+  /**
    * Sends a message from the business. Free-form text is only accepted inside
    * the 24-hour window; outside it an approved template is required, so we
    * refuse early with a message that says what to do instead. `provider`

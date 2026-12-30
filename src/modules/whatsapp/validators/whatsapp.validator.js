@@ -7,9 +7,11 @@ export const sendMessageSchema = z
     templateName: z.string().trim().min(1).max(128).optional(),
     languageCode: z.string().trim().min(2).max(10).optional(),
     components: z.array(z.record(z.any())).optional(),
+    /** The words of a reminder, sent on the approved Twilio reminder template. */
+    reminder: z.string().trim().min(1).max(900).optional(),
   })
-  .refine((v) => Boolean(v.body) || Boolean(v.templateName), {
-    message: 'Either body or templateName is required',
+  .refine((v) => Boolean(v.body) || Boolean(v.templateName) || Boolean(v.reminder), {
+    message: 'Either body, templateName or reminder is required',
   });
 
 export const conversationParamsSchema = z.object({

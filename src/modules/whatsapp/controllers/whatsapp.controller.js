@@ -53,7 +53,10 @@ export const whatsappController = {
 
   async sendMessage(req, res, next) {
     try {
-      const message = await whatsappService.sendMessage(req.user.id, req.body);
+      const { reminder, ...input } = req.body;
+      const message = reminder
+        ? await whatsappService.sendReminder(req.user.id, input.to, reminder)
+        : await whatsappService.sendMessage(req.user.id, input);
       sendSuccess(res, { message }, 201);
     } catch (err) {
       next(err);
