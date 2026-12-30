@@ -1,4 +1,5 @@
 import { AppError, ERROR_CODES } from '../../../constants/errors.js';
+import { assignmentOf, sendWhatsappAs, withWhatsappSender } from '../../../services/telephony/numbers.js';
 import { aiGateway } from '../../../services/ai/ai.gateway.js';
 import {
   isWithinCustomerWindow,
@@ -394,9 +395,11 @@ export const whatsappService = {
     });
 
     try {
-      const res = useTemplate
-        ? await adapter.sendTemplate(phone, templateName, languageCode, components ?? [])
-        : await adapter.sendText(phone, body.trim());
+      const res = await sendWhatsappAs(userId, () =>
+        useTemplate
+          ? adapter.sendTemplate(phone, templateName, languageCode, components ?? [])
+          : adapter.sendText(phone, body.trim())
+      );
 
       const waMessageId = res?.messages?.[0]?.id ?? null;
       const sent = await WhatsappMessageRepository.updateOne(
@@ -430,6 +433,15 @@ export const whatsappService = {
    * and which adapter sends any reply this handler writes back.
    */
   async handleWebhook(payload, requestId, provider = 'meta') {
+    // Twilio says which of our numbers was written to: replies leave from it.
+    const to = provider === 'twilio' ? String(payload?.To || '').replace(/^whatsapp:/i, '') : '';
+    const assignment = to ? await assignmentOf(to, 'whatsapp') : null;
+    return withWhatsappSender(assignment ? to : null, () =>
+      this.processWebhook(payload, requestId, provider, assignment)
+    );
+  },
+
+  async processWebhook(payload, requestId, provider, assignment) {
     const adapter = getWhatsappAdapter(provider);
     const { messages, statuses } =
       provider === 'twilio'
@@ -534,7 +546,13 @@ export const whatsappService = {
           conversationId: String(conversation._id),
         });
 
+        // A stranger writing to a tenant's number lands in that tenant's inbox.
+        const claimed =
+          assignment?.ownerUserId &&
+          !(await WhatsappMessageRepository.findMany({ customerPhone: phone }, { limit: 200 })).some((m) => m.ownerUserId);
+
         await WhatsappMessageRepository.create({
+          ...(claimed ? { ownerUserId: assignment.ownerUserId } : {}),
           conversationId: conversation._id,
           customerPhone: phone,
           direction: 'inbound',

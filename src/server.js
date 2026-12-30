@@ -3,7 +3,7 @@ import { connectDatabase, disconnectDatabase } from '../config/database.js';
 import { env } from '../config/env.js';
 import { connectRedis, disconnectRedis } from '../config/redis.js';
 import { createBackendApp } from './app.js';
-import { repairNullUserPhones } from './modules/auth/services/auth.service.js';
+import { promoteSuperAdmins, repairNullUserPhones } from './modules/auth/services/auth.service.js';
 import { repairNullWhatsappPhones } from './modules/whatsapp/services/whatsapp-link.service.js';
 import { initSocketServer } from './sockets/index.js';
 import { initRelayWebSocketServer } from './sockets/relay.ws.js';
@@ -35,6 +35,12 @@ async function bootstrap() {
     logger.error('Failed to repair user null-phoneNumber documents on startup', {
       error: err instanceof Error ? err.message : String(err),
     });
+  }
+
+  try {
+    await promoteSuperAdmins();
+  } catch (err) {
+    logger.error('Could not promote superadmins', { error: err instanceof Error ? err.message : String(err) });
   }
 
   await connectRedis();

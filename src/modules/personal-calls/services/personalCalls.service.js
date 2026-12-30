@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { numberFor } from '../../../services/telephony/numbers.js';
 import { env } from '../../../../config/env.js';
 import { AppError, ERROR_CODES } from '../../../constants/errors.js';
 import { QUEUES } from '../../../constants/events.js';
@@ -125,14 +126,14 @@ export const personalCallsService = {
       PersonalCallDeviceRepository.findOne({ userId }),
       PersonalCallEventRepository.findMany({ userId }, { sort: { createdAt: -1 }, limit: 20 }),
     ]);
-    const assistantNumber = assistantNumberFor(settings);
+    const assistantNumber = (await numberFor(settings?.userId, 'forwarding')) || assistantNumberFor(settings);
     return {
       settings: publicSettings(settings),
       phoneNumber: user?.phoneNumber ?? null,
       phoneVerified: Boolean(user?.phoneVerified),
       // The one to point the carrier's call forwarding at, and the one callers are rung back from.
       assistantNumber,
-      callbackNumber: callbackNumberFor(settings),
+      callbackNumber: (await numberFor(settings?.userId, 'voice')) || callbackNumberFor(settings),
       callingConfigured: Boolean(callbackNumberFor(settings)),
       declinedForwarded: forwardsDeclinedCalls(),
       device: device
@@ -284,8 +285,8 @@ export const personalCallsService = {
     if (!event.phoneNumber) return no('no_caller_id');
     if (Date.now() - new Date(event.occurredAt).getTime() > STALE_REPORT_MS) return no('reported_late');
 
-    const assistantNumber = assistantNumberFor(settings);
-    const callbackNumber = callbackNumberFor(settings);
+    const assistantNumber = (await numberFor(settings?.userId, 'forwarding')) || assistantNumberFor(settings);
+    const callbackNumber = (await numberFor(settings?.userId, 'voice')) || callbackNumberFor(settings);
     if (!callbackNumber) return no('calling_not_configured');
 
     const user = await UserRepository.findById(userId);

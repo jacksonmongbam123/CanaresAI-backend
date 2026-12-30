@@ -1,4 +1,5 @@
 import { env } from '../../../../config/env.js';
+import { assignmentOf, numberFor } from '../../../services/telephony/numbers.js';
 import { AppError, ERROR_CODES } from '../../../constants/errors.js';
 import { SOCKET_EVENTS } from '../../../constants/events.js';
 import { telephonyAdapter } from '../../../services/telephony/telephony.adapter.js';
@@ -20,7 +21,7 @@ export const smsService = {
   /** Sends a plain SMS from the user's assigned number (falls back to TWILIO_PHONE_NUMBER). */
   async send(userId, { to, body }) {
     const settings = await CallSettingsRepository.findOne({ userId });
-    const from = settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER;
+    const from = (await numberFor(userId, 'sms')) || settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER;
     if (!from) {
       throw new AppError(
         400,
@@ -61,7 +62,10 @@ export const smsService = {
     const body = String(payload.Body || '');
     const messageSid = String(payload.MessageSid || payload.SmsMessageSid || '');
 
-    const settings = await CallSettingsRepository.findOne({ assignedPhoneNumber: to });
+    const assignment = await assignmentOf(to, 'sms');
+    const settings = assignment?.ownerUserId
+      ? { userId: assignment.ownerUserId }
+      : await CallSettingsRepository.findOne({ assignedPhoneNumber: to });
     if (!settings) {
       // No matching user; acknowledge Twilio with empty TwiML so it doesn't retry.
       return { twiml: '<Response></Response>' };

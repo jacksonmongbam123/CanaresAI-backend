@@ -1,4 +1,5 @@
 import { env } from '../../../config/env.js';
+import { sendWhatsappAs } from '../telephony/numbers.js';
 import { UserRepository } from '../../modules/auth/auth.repository.js';
 import { NotificationPreferenceRepository } from '../../modules/notifications/notifications.repository.js';
 import { logger } from '../../utils/logger.js';
@@ -49,8 +50,9 @@ export async function sendOwnerWhatsapp(userId, { kind, title, at, timezone }) {
     const text = `${KIND_LABEL[kind] ?? KIND_LABEL.general}: ${title}${at ? ` (${formatWhen(at, timezone)})` : ''}`.replace(/\s+/g, ' ');
     const to = toDialablePhoneNumber(user.phoneNumber);
     const contentSid = env.TWILIO_WHATSAPP_REMINDER_CONTENT_SID;
-    if (contentSid) await adapter.sendTemplate(to, contentSid, undefined, { 1: text });
-    else await adapter.sendText(to, text);
+    await sendWhatsappAs(userId, () =>
+      contentSid ? adapter.sendTemplate(to, contentSid, undefined, { 1: text }) : adapter.sendText(to, text)
+    );
     return true;
   } catch (err) {
     logger.warn('Could not send the WhatsApp copy', { userId, error: err instanceof Error ? err.message : String(err) });

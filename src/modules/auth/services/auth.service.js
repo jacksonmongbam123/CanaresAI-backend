@@ -96,6 +96,46 @@ function syntheticEmailForPhone(phoneNumber) {
 /** Sets up the same companion records register() creates — settings,
  *  notification preferences, a free-plan subscription — for a user created
  *  via phone OTP instead of email+password. */
+/** An account made by the superadmin for a tenant: verified, with no session started. */
+export async function createManagedAccount({ email, name, password, tenantId, timezone = 'Asia/Kolkata' }) {
+  const normalized = email.trim().toLowerCase();
+  if (await UserRepository.findOne({ email: normalized })) {
+    throw new AppError(409, ERROR_CODES.CONFLICT, 'An account with this email already exists');
+  }
+  const user = await UserRepository.create({
+    email: normalized,
+    name: name.trim(),
+    passwordHash: await hashPassword(password),
+    role: 'user',
+    status: 'active',
+    emailVerified: true,
+    tenantId,
+    timezone,
+    locale: 'en-US',
+  });
+  await provisionNewUserDefaults(user, { emailEnabled: true });
+  return sanitizeUser(user);
+}
+
+/**
+ * The accounts named in SUPERADMIN_EMAILS become superadmins at start-up. Only a
+ * verified account or the first administrator, so that registering somebody
+ * else's address is not enough.
+ */
+export async function promoteSuperAdmins() {
+  const emails = String(process.env.SUPERADMIN_EMAILS || '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
+  for (const email of emails) {
+    const user = await UserRepository.findOne({ email });
+    if (!user || user.role === 'super_admin') continue;
+    if (!user.emailVerified && user.role !== 'admin') {
+      logger.warn('SUPERADMIN_EMAILS account is not verified, so it was not promoted');
+      continue;
+    }
+    await UserRepository.updateOne({ _id: user._id }, { role: 'super_admin' });
+    logger.info('Superadmin promoted', { userId: String(user._id) });
+  }
+}
+
 async function provisionNewUserDefaults(user, { emailEnabled }) {
   await UserSettingsRepository.create({
     userId: String(user._id),

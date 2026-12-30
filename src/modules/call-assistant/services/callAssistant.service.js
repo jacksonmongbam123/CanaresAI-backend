@@ -1,4 +1,6 @@
 import { Type } from '@google/genai';
+import { UserRepository } from '../../auth/auth.repository.js';
+import { PhoneNumberRepository } from '../../superadmin/superadmin.repository.js';
 import { AppError, ERROR_CODES } from '../../../constants/errors.js';
 import { aiGateway } from '../../../services/ai/ai.gateway.js';
 import { calendarService } from '../../calendar/services/calendar.service.js';
@@ -65,6 +67,13 @@ export const callAssistantService = {
 
   async updateSettings(userId, updates) {
     await this.getSettings(userId);
+    if (updates.assignedPhoneNumber) {
+      const held = await PhoneNumberRepository.findOne({ number: updates.assignedPhoneNumber });
+      const user = held?.tenantId ? await UserRepository.findById(String(userId)) : null;
+      if (held?.tenantId && String(user?.tenantId) !== held.tenantId) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN, 'That number belongs to another business');
+      }
+    }
     return CallSettingsRepository.updateOne({ userId }, updates);
   },
 

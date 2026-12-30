@@ -61,6 +61,11 @@ export const adminService = {
       }
     }
 
+    const target = await UserRepository.findOne({ _id: targetUserId });
+    if (target?.role === 'super_admin') {
+      throw new AppError(403, ERROR_CODES.FORBIDDEN, 'A superadmin account cannot be changed here');
+    }
+
     const updated = await UserRepository.updateOne({ _id: targetUserId }, updates);
     if (!updated) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'User not found');
 

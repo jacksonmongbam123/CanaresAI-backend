@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { sendWhatsappAs } from '../../../services/telephony/numbers.js';
 import { AppError, ERROR_CODES } from '../../../constants/errors.js';
 import { getWhatsappAdapter } from '../../../services/whatsapp/whatsapp-provider.js';
 import { sha256 } from '../../../utils/crypto.js';
@@ -105,9 +106,11 @@ export const whatsappLinkService = {
     // Free-form text only arrives inside WhatsApp's 24-hour window, so with
     // Twilio the user has to have messaged that number recently.
     const adapter = getWhatsappAdapter(getWhatsappAdapter('twilio').isConfigured() ? 'twilio' : 'meta');
-    await adapter.sendText(
-      phone,
-      `Your Canares AI linking code is ${code}. Reply with just this code, from this WhatsApp number, within 15 minutes to connect your account. If you did not request this, ignore it.`
+    await sendWhatsappAs(userId, () =>
+      adapter.sendText(
+        phone,
+        `Your Canares AI linking code is ${code}. Reply with just this code, from this WhatsApp number, within 15 minutes to connect your account. If you did not request this, ignore it.`
+      )
     );
 
     logger.info('WhatsApp link code sent', { userId, hasExistingLink: Boolean(existing) });

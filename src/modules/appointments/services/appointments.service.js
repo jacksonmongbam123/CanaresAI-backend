@@ -1,4 +1,5 @@
 import { env } from '../../../../config/env.js';
+import { numberFor } from '../../../services/telephony/numbers.js';
 import { AppError, ERROR_CODES } from '../../../constants/errors.js';
 import { SOCKET_EVENTS } from '../../../constants/events.js';
 import { notificationService } from '../../../services/email/notification.service.js';
@@ -31,7 +32,7 @@ export const appointmentsService = {
       );
     }
     const settings = await CallSettingsRepository.findOne({ userId });
-    const from = settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER;
+    const from = (await numberFor(userId, 'voice')) || settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER;
     if (!from) {
       throw new AppError(
         400,

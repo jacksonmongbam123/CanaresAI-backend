@@ -7,9 +7,18 @@
  * needing to know anything about WhatsApp at all.
  */
 import { getWhatsappAdapter } from '../services/whatsapp/whatsapp-provider.js';
+import { WhatsappLinkRepository } from '../modules/whatsapp/whatsapp-link.repository.js';
+import { numberFor, withWhatsappSender } from '../services/telephony/numbers.js';
 import { logger } from '../utils/logger.js';
 
 export async function processWhatsappOutboundJob(data) {
+  // These go to a user's own linked number, so their tenant's number sends them.
+  const link = data.phone ? await WhatsappLinkRepository.findOne({ phone: data.phone }) : null;
+  const from = link ? await numberFor(link.userId, 'whatsapp') : null;
+  return withWhatsappSender(from, () => deliver(data));
+}
+
+async function deliver(data) {
   const { phone, provider, kind, text, buttons, templateName, languageCode } = data;
   if (!phone) return;
   const adapter = getWhatsappAdapter(provider);

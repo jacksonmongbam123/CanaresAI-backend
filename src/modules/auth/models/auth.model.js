@@ -8,6 +8,9 @@ const userSchema = new Schema(
     role: { type: String, enum: ['user', 'admin', 'super_admin'], default: 'user' },
     status: { type: String, enum: ['active', 'suspended', 'deleted'], default: 'active' },
     emailVerified: { type: Boolean, default: false },
+    // The customer business this account belongs to (modules/superadmin).
+    tenantId: { type: String, default: null, index: true },
+    suspendedByTenant: { type: Boolean, default: false },
     // Set once a person signs in/up with phone OTP instead of email+password.
     // sparse so the unique index ignores the many users who have no phone on file.
     //

@@ -14,6 +14,7 @@ import { callAssistantService } from '../../call-assistant/services/callAssistan
 import { remindersService } from '../../reminders/services/reminders.service.js';
 import { appointmentConversationService } from '../../appointments/services/appointmentConversation.service.js';
 import { appointmentsService } from '../../appointments/services/appointments.service.js';
+import { assignmentOf, numberFor } from '../../../services/telephony/numbers.js';
 import { callConversationService, personalGreeting } from './callConversation.service.js';
 import { recordingLink, withRecording } from './recordings.js';
 import { decryptSensitiveText } from '../../../utils/crypto.js';
@@ -94,8 +95,14 @@ async function findSettingsByForwardedFrom(forwardedFrom) {
  * active, or no confirmed mobile number) do not make that choice ambiguous.
  */
 async function findSoleCoveredSettings(calledNumber) {
-  if (!calledNumber || ![env.TWILIO_PHONE_NUMBER, env.PLIVO_PHONE_NUMBER].includes(calledNumber)) return null;
-  const covered = await CallSettingsRepository.findMany({ personalCallBackupEnabled: true }, { limit: 50 });
+  if (!calledNumber) return null;
+  const assignment = await assignmentOf(calledNumber);
+  if (!assignment && ![env.TWILIO_PHONE_NUMBER, env.PLIVO_PHONE_NUMBER].includes(calledNumber)) return null;
+  let covered = await CallSettingsRepository.findMany({ personalCallBackupEnabled: true }, { limit: 50 });
+  if (assignment) {
+    const members = (await UserRepository.findMany({ tenantId: assignment.tenantId })).map((u) => String(u._id));
+    covered = covered.filter((s) => members.includes(String(s.userId)));
+  }
   if (covered.length <= 1) return covered[0] ?? null;
 
   const eligible = [];
@@ -104,6 +111,13 @@ async function findSoleCoveredSettings(calledNumber) {
     if (user?.status === 'active' && user.phoneVerified) eligible.push(settings);
   }
   return eligible.length === 1 ? eligible[0] : null;
+}
+
+async function receivingSettings(userId) {
+  if (!userId) return null;
+  const user = await UserRepository.findById(String(userId));
+  if (user?.status !== 'active') return null;
+  return (await callAssistantService.getSettings(String(userId))).settings;
 }
 
 /** Why a call could not be tied to an account, for the log. No phone numbers in it. */
@@ -270,7 +284,7 @@ export const callsService = {
     to = toDialablePhoneNumber(to);
 
     const settings = await CallSettingsRepository.findOne({ userId });
-    const from = settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER;
+    const from = (await numberFor(userId, 'voice')) || settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER;
     if (!from) {
       throw new AppError(
         400,
@@ -332,7 +346,7 @@ export const callsService = {
     }
 
     const settings = await CallSettingsRepository.findOne({ userId });
-    const from = settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER;
+    const from = (await numberFor(userId, 'voice')) || settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER;
     if (!from) {
       throw new AppError(
         400,
@@ -391,7 +405,7 @@ export const callsService = {
       throw new AppError(503, ERROR_CODES.SERVICE_UNAVAILABLE, 'Twilio is not configured for call-backs.');
     }
     const settings = await CallSettingsRepository.findOne({ userId });
-    const from = settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER;
+    const from = (await numberFor(userId, 'voice')) || settings?.assignedPhoneNumber || env.TWILIO_PHONE_NUMBER;
     if (!from) {
       throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'No outbound number configured. Set TWILIO_PHONE_NUMBER.');
     }
@@ -650,11 +664,16 @@ export const callsService = {
     const calledNumber = String(params.payload.To || '');
     const callerNumber = String(params.payload.From || 'unknown');
     const forwardedFrom = String(params.payload.ForwardedFrom || '').trim() || null;
-    const matchedSettings =
-      (await CallSettingsRepository.findOne({ assignedPhoneNumber: calledNumber })) ||
-      (forwardedFrom
-        ? await findSettingsByForwardedFrom(forwardedFrom)
-        : await findSoleCoveredSettings(calledNumber));
+    const assignment = await assignmentOf(calledNumber);
+    // A number held by a tenant: a diverted call belongs to whoever diverted it,
+    // a direct one to the tenant's receiving account.
+    const matchedSettings = assignment
+      ? (forwardedFrom ? await findSettingsByForwardedFrom(forwardedFrom) : await findSoleCoveredSettings(calledNumber)) ||
+        (await receivingSettings(assignment.ownerUserId))
+      : (await CallSettingsRepository.findOne({ assignedPhoneNumber: calledNumber })) ||
+        (forwardedFrom
+          ? await findSettingsByForwardedFrom(forwardedFrom)
+          : await findSoleCoveredSettings(calledNumber));
 
     if (!matchedSettings) {
       await logUnmatchedCall(calledNumber, forwardedFrom);

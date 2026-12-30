@@ -11,6 +11,8 @@ import { correlationIdMiddleware } from './middleware/correlationId.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { apiRateLimiter } from './middleware/rateLimit.js';
 import { sanitizeInputs } from './middleware/validate.js';
+import { activityLog } from './middleware/activityLog.js';
+import superadminRoutes from './modules/superadmin/superadmin.routes.js';
 import adminRoutes from './modules/admin/admin.routes.js';
 import agentRoutes from './modules/agent/agent.routes.js';
 import appointmentsRoutes from './modules/appointments/appointments.routes.js';
@@ -94,6 +96,7 @@ export function createBackendApp() {
   app.use('/api/v1/webhooks/whatsapp', whatsappWebhookRoutes);
   app.use('/api/v1', sanitizeInputs);
   app.use('/api/v1', apiRateLimiter);
+  app.use('/api/v1', activityLog);
 
   // Health & operational status
   app.get('/api/v1/health', (_req, res) => {
@@ -142,6 +145,7 @@ export function createBackendApp() {
   app.use('/api/v1/whatsapp', whatsappRoutes);
   app.use('/api/v1/subscriptions', subscriptionsRoutes);
   app.use('/api/v1/admin', adminRoutes);
+  app.use('/api/v1/superadmin', superadminRoutes);
   app.use('/api/v1/agent', agentRoutes);
 
   // Unknown API routes return consistent JSON 404

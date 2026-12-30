@@ -1,4 +1,5 @@
 import { env } from '../../../config/env.js';
+import { whatsappSender } from '../telephony/numbers.js';
 import { AppError, ERROR_CODES } from '../../constants/errors.js';
 import { logger } from '../../utils/logger.js';
 
@@ -93,7 +94,7 @@ export const twilioWhatsappAdapter = {
    *  same way by whatsapp.service.js via whatsapp-provider.js. */
   async sendText(to, body) {
     const payload = await callTwilio({
-      From: waAddress(env.TWILIO_WHATSAPP_NUMBER),
+      From: waAddress(whatsappSender() || env.TWILIO_WHATSAPP_NUMBER),
       To: waAddress(to),
       Body: body,
       StatusCallback: env.TWILIO_WHATSAPP_STATUS_CALLBACK_URL || undefined,
@@ -113,7 +114,7 @@ export const twilioWhatsappAdapter = {
    */
   async sendTemplate(to, contentSid, languageCode, variables) {
     const payload = await callTwilio({
-      From: waAddress(env.TWILIO_WHATSAPP_NUMBER),
+      From: waAddress(whatsappSender() || env.TWILIO_WHATSAPP_NUMBER),
       To: waAddress(to),
       ContentSid: contentSid,
       // {"1": "..."} fills {{1}} in the template. Meta's `components` array is not used here.
