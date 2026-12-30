@@ -36,3 +36,5 @@ export const approvalDecisionSchema = z.object({
 export const renameThreadSchema = z.object({
   title: z.string().min(1).max(200),
 });
+
+export const speechSchema = z.object({ text: z.string().trim().min(1).max(600) });

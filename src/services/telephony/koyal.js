@@ -76,6 +76,11 @@ async function generate(text) {
   return audio;
 }
 
+/** One line in the Koyal voice for the app; returns the id its audio is served under for a few minutes. */
+export async function speechClip(text) {
+  return storeClip(await generate(text));
+}
+
 const unescapeXml = (s) =>
   s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 

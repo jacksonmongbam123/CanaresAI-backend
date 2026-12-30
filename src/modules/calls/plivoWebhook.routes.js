@@ -78,6 +78,8 @@ router.get('/tts/:file', async (req, res) => {
   const clip = getClip(String(req.params.file).replace(/\.wav$/, ''));
   if (!clip) return res.status(404).end();
   try {
+    // The web app plays these from its own domain.
+    res.set('Cross-Origin-Resource-Policy', 'cross-origin');
     return res.type('audio/wav').send(await clip);
   } catch {
     return res.status(502).end();
