@@ -15,6 +15,7 @@ router.post('/outbound', validate({ body: placeCallSchema }), callsController.pl
 router.post('/simulate', validate({ body: simulateCallSchema }), callsController.simulate);
 router.get('/', callsController.list);
 router.get('/:id', callsController.getOne);
+router.delete('/:id', callsController.deleteCall);
 router.get('/:id/transcript', callsController.transcript);
 router.get('/:id/summary', callsController.summary);
 router.get('/:id/recording-link', callsController.recordingLink);

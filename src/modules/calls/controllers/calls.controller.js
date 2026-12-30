@@ -24,6 +24,14 @@ export const callsController = {
     }
   },
 
+  async deleteCall(req, res, next) {
+    try {
+      sendSuccess(res, await callsService.deleteCall(req.user.id, String(req.params.id)));
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async transcript(req, res, next) {
     try {
       const transcript = await callsService.getTranscript(req.user.id, String(req.params.id));

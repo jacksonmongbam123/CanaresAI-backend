@@ -157,6 +157,18 @@ export const callsService = {
     return { call, transcript, summary, events };
   },
 
+  /** Removes a call from the log, with its transcript, summary and events. */
+  async deleteCall(userId, callId) {
+    const deleted = await CallRepository.deleteOne({ _id: callId, userId });
+    if (!deleted) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Call record not found');
+    await Promise.all([
+      CallTranscriptRepository.deleteMany({ callId, userId }),
+      CallSummaryRepository.deleteMany({ callId, userId }),
+      CallEventRepository.deleteMany({ callId, userId }),
+    ]);
+    return { deleted: true, callId };
+  },
+
   async getTranscript(userId, callId) {
     const call = await CallRepository.findOne({ _id: callId, userId });
     if (!call) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Call record not found');
