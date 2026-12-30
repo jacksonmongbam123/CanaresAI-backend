@@ -88,6 +88,23 @@ export function registerCallsTools() {
   });
 
   registerTool({
+    name: 'calls.delete',
+    specialist: 'communication',
+    description: "Delete call records from the user's call log, by id from calls.list. Removes their summaries and transcripts too.",
+    risk: 'sensitive',
+    idempotent: true,
+    args: z.object({ callIds: z.array(z.string().min(1)).min(1).max(100) }),
+    async handler(ctx, args) {
+      const ids = [...new Set(args.callIds)];
+      for (const id of ids) await callsService.deleteCall(ctx.userId, id);
+      return { deleted: ids.length };
+    },
+    summarize(result) {
+      return `Deleted ${result.deleted} call record(s).`;
+    },
+  });
+
+  registerTool({
     name: 'calls.get_summary',
     specialist: 'communication',
     description: "Retrieve the AI-generated summary for one of the user's calls by id.",

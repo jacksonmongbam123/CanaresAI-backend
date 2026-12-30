@@ -39,4 +39,32 @@ export function registerNotesTools() {
       return `Created note "${result.title || '(untitled)'}".`;
     },
   });
+
+  registerTool({
+    name: 'notes.delete',
+    specialist: 'documents',
+    description: "Delete the user's notes, named by title (or the first words of the note). No need to search first.",
+    risk: 'sensitive',
+    idempotent: true,
+    args: z.object({ titles: z.array(z.string().trim().min(1).max(200)).min(1).max(50) }),
+    async handler(ctx, args) {
+      const notes = await notesService.list(ctx.userId, { limit: 100 });
+      const nameOf = (n) => String(n.title || n.body || '').trim().toLowerCase();
+      // Every name is resolved before anything is deleted.
+      const chosen = args.titles.map((wanted) => {
+        const want = wanted.toLowerCase();
+        let found = notes.filter((n) => nameOf(n) === want);
+        if (!found.length) found = notes.filter((n) => nameOf(n).includes(want));
+        if (found.length === 1) return found[0];
+        if (!found.length) throw new Error(`No note called "${wanted}".`);
+        throw new Error(`${found.length} notes match "${wanted}". Ask the user which one they mean.`);
+      });
+      const ids = [...new Set(chosen.map((n) => String(n._id)))];
+      for (const id of ids) await notesService.deleteOne(ctx.userId, id);
+      return { deleted: ids.length };
+    },
+    summarize(result) {
+      return `Deleted ${result.deleted} note(s).`;
+    },
+  });
 }

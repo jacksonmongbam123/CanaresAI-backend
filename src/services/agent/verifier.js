@@ -60,6 +60,17 @@ const TOOL_TO_CLAIM_KIND = {
   'circle.update_group': ['update', 'create', 'delete'],
   'circle.delete_group': 'delete',
   'circle.remove_friend': 'delete',
+  'tasks.create': 'create',
+  'tasks.update': 'update',
+  'tasks.complete': 'update',
+  'tasks.delete': 'delete',
+  'notes.delete': 'delete',
+  'calls.delete': 'delete',
+  'calls.place_call': ['create', 'send'],
+  'sms.send': 'send',
+  'whatsapp.send_message': 'send',
+  'contacts.create': 'create',
+  'appointments.request': ['create', 'send'],
 };
 
 /**

@@ -127,7 +127,10 @@ export function registerCalendarTools() {
   registerTool({
     name: 'calendar.create',
     specialist: 'calendar',
-    description: 'Create a new calendar event for the user. Flags conflicts with existing events but does not block on them.',
+    description: 'Create a new calendar event for the user. Flags conflicts with existing events but does not block on them. ' +
+      'The user gets a phone call 10 minutes before a timed event, so use the clock time they gave; a whole-day event ' +
+      '(midnight UTC to midnight UTC) does not ring. For anything repeating (weekly, daily, monthly) use one ' +
+      'reminders.create with recurrenceRule instead of several events.',
     risk: 'write',
     idempotent: false,
     args: z.object({

@@ -63,6 +63,8 @@ describe('agent tool registry: Task 3 tools are all present with the right risk 
       'ocr.get': 'read',
       'ocr.extract': 'write',
       'calls.list': 'read',
+      'calls.delete': 'sensitive',
+      'notes.delete': 'sensitive',
       'calls.get_summary': 'read',
       'calls.get_transcript': 'read',
       'calls.get_intent': 'read',

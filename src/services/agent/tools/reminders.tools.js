@@ -42,6 +42,7 @@ export function registerRemindersTools() {
         scheduledAtUtc: r.scheduledAtUtc,
         status: r.status,
         category: r.category,
+        recurrenceRule: r.recurrenceRule,
       }));
     },
     summarize(result) {
@@ -53,7 +54,8 @@ export function registerRemindersTools() {
     name: 'reminders.create',
     specialist: 'reminders',
     description:
-      'Create a reminder at a specific UTC time. Optionally recurring — pass ' +
+      'Create a reminder at a specific UTC time. For something that repeats, create exactly ONE reminder with ' +
+      'recurrenceRule, never one for each week or day. Optionally recurring — pass ' +
       'recurrenceRule for a reminder that repeats; omit it (or pass "none") for a one-off. Pass ' +
       'category "emi" for a loan/EMI/credit-card instalment, "insurance" for an insurance premium, ' +
       'or "utility" for an electricity/water/gas/broadband/phone/DTH bill, so it shows up grouped ' +

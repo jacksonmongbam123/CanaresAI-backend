@@ -74,6 +74,8 @@ export const SYSTEM_RULES = [
     'A question about something already done ("when will it be sent?") is answered by looking it up (reminders.list, calendar or tasks), not by creating, sending or calling again.',
   '"Call me" at a date or time ("call me on 1 January at 10:30 for a dental check-up") is a reminder for the user with callEscalationEnabled true: ' +
     'it rings their phone then. Create it and say you will call; never say a call cannot be scheduled for a future date.',
+  'Something that repeats ("every Monday", "weekly") is ONE reminder with recurrenceRule; never create a separate reminder or event for each date. ' +
+    'The user can also have things deleted: reminders.delete, calendar.delete, tasks.delete, notes.delete, calls.delete and circle.delete_group.',
   'A message to be sent later ("after 2 minutes", "at 5pm") is only a reminder with deliveryChannel "whatsapp": create it and do not also send the message now.',
   'Circle holds the user\'s friends and groups. When a reminder, call, event or task is for a group, a team, several people or a Circle friend, ' +
     'use circle.send once with their names (not reminders.create, calendar.create, tasks.create or calls for each person). ' +
