@@ -52,6 +52,27 @@ export const languageName = (code) => (NAMES[code] ? NAMES[code][0].toUpperCase(
 
 /** The last language each call was held in: the best guess when a turn is misheard. */
 const spoken = new Map();
+export const callLanguageOf = (callId) => spoken.get(callId) ?? 'en';
+
+// The lines the assistant says without asking the model, so they do not break into English.
+const FIXED = {
+  stillThere: { en: 'Hello, are you still there?', hi: 'हेलो, क्या आप लाइन पर हैं?' },
+  goodbye: { en: 'Goodbye.', hi: 'धन्यवाद, नमस्ते।' },
+  sayAgain: { en: 'Sorry, could you say that again?', hi: 'माफ़ कीजिए, क्या आप दोबारा बोलेंगे?' },
+  cannotContinue: {
+    en: 'Sorry, I cannot continue right now. Please call again a little later. Goodbye.',
+    hi: 'माफ़ कीजिए, मैं अभी बात जारी नहीं रख सकती। कृपया थोड़ी देर बाद कॉल करें। नमस्ते।',
+  },
+  turnLimit: {
+    en: 'I have taken down everything so far and someone will call you back. Goodbye.',
+    hi: 'मैंने आपकी सारी बात नोट कर ली है, आपको वापस कॉल किया जाएगा। नमस्ते।',
+  },
+  closing: {
+    en: 'Thanks for calling. Someone will follow up shortly. Goodbye.',
+    hi: 'कॉल करने के लिए धन्यवाद। आपसे जल्द संपर्क किया जाएगा। नमस्ते।',
+  },
+};
+export const fixedLine = (key, callId) => FIXED[key][callLanguageOf(callId)] ?? FIXED[key].en;
 function remember(callId, language) {
   if (!callId) return;
   if (!spoken.has(callId)) setTimeout(() => spoken.delete(callId), 60 * 60_000).unref();
@@ -71,6 +92,9 @@ export async function transcribeTurn(audio, mimeType, { userId, requestId, callI
       res = await groqAdapter.transcribeAudio(base64, mimeType, { detectLanguage: true, language });
     }
     const text = String(res.output || '').trim();
+    // "Okay", "yes", "thank you" are said in the middle of any language: they do not switch the call to English.
+    const before = spoken.get(callId);
+    if (language === 'en' && before && before !== 'en' && text.split(/\s+/).length < 4) language = before;
     if (text) remember(callId, language);
     return { text, language: NAMES[language] || '' };
   } catch (err) {
@@ -84,7 +108,7 @@ export async function transcribeTurn(audio, mimeType, { userId, requestId, callI
         prompt: `${HEAR_PROMPT} The speaker is using ${allowed.map(languageName).join(' or ')}.`,
       }
     );
-    return { text: String(res.output || '').trim(), language: '' };
+    return { text: String(res.output || '').trim(), language: NAMES[spoken.get(callId)] || '' };
   }
 }
 

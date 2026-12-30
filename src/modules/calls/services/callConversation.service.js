@@ -5,7 +5,7 @@ import { sendOwnerWhatsapp } from '../../../services/whatsapp/self-notify.js';
 import { QUEUES } from '../../../constants/events.js';
 import { enqueueJob } from '../../../queues/producers/job.producer.js';
 import { aiGateway } from '../../../services/ai/ai.gateway.js';
-import { callLanguages, languageName } from '../../../services/telephony/callSpeech.js';
+import { callLanguages, fixedLine, languageName } from '../../../services/telephony/callSpeech.js';
 import { telephonyAdapter } from '../../../services/telephony/telephony.adapter.js';
 import { logger } from '../../../utils/logger.js';
 import { alreadyHeld, HOLD_LINE, SlowReplyError, withinPhoneDeadline } from '../../../utils/phoneDeadline.js';
@@ -23,7 +23,6 @@ import { CallEventRepository, CallRepository, CallTranscriptRepository } from '.
 export const MAX_CALLER_TURNS = 12;
 export const MAX_NO_INPUT = 2;
 
-const CLOSING_LINE = 'Thanks for calling. Someone will follow up shortly. Goodbye.';
 const NO_INPUT_PROMPTS = [
   'Sorry, I did not catch that. Could you say it again?',
   'I still cannot hear you. Please say how I can help.',
@@ -183,11 +182,11 @@ export const callConversationService = {
       const personal = Boolean(call.metadata?.ownerName);
       if (noInput > (personal ? 1 : MAX_NO_INPUT)) {
         return telephonyAdapter.buildSayAndHangupTwiml(
-          personal ? 'Goodbye.' : 'I could not hear you. Please call again from a quieter line. Goodbye.'
+          personal ? fixedLine('goodbye', callSid) : 'I could not hear you. Please call again from a quieter line. Goodbye.'
         );
       }
       return telephonyAdapter.buildGatherTwiml({
-        prompt: personal ? 'Hello, are you still there?' : NO_INPUT_PROMPTS[Math.min(noInput, NO_INPUT_PROMPTS.length) - 1] ?? NO_INPUT_PROMPTS[0],
+        prompt: personal ? fixedLine('stillThere', callSid) : NO_INPUT_PROMPTS[Math.min(noInput, NO_INPUT_PROMPTS.length) - 1] ?? NO_INPUT_PROMPTS[0],
         actionUrl: this.gatherUrl(url, 0),
         noInputUrl: this.gatherUrl(url, noInput + 1),
       });
@@ -260,7 +259,7 @@ export const callConversationService = {
       await this.finish(call, transcript, 'turn_limit_reached', requestId);
       return {
         turnLimitReached: true,
-        reply: 'I have taken down everything so far and someone will call you back. Goodbye.',
+        reply: fixedLine('turnLimit', call.providerCallId),
       };
     }
 
@@ -282,7 +281,7 @@ export const callConversationService = {
       return { fallbackTwiml: onAssistantUnavailable() };
     }
 
-    const reply = String(turn.reply || '').trim() || CLOSING_LINE;
+    const reply = String(turn.reply || '').trim() || fixedLine('closing', call.providerCallId);
     transcript = await appendTurns(transcript, [
       { speaker: 'assistant', text: reply, timestampSeconds: 0 },
     ]);

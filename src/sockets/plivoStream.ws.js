@@ -10,7 +10,7 @@ import { WebSocketServer } from 'ws';
 import { env } from '../../config/env.js';
 import { callConversationService } from '../modules/calls/services/callConversation.service.js';
 import { CallRepository } from '../modules/calls/calls.repository.js';
-import { pcmToWav, transcribeTurn } from '../services/telephony/callSpeech.js';
+import { fixedLine, pcmToWav, transcribeTurn } from '../services/telephony/callSpeech.js';
 import { koyalEnabled, koyalWav } from '../services/telephony/koyal.js';
 import { createSpeechDetector, mulawToPcm, pcmToMulaw } from '../services/telephony/voiceActivity.js';
 import { logger } from '../utils/logger.js';
@@ -83,7 +83,7 @@ export function handleStream(ws, callUuid, { end = hangUp } = {}) {
       if (detector.talking || closing) return;
       missed += 1;
       const last = missed > 1;
-      turns = turns.then(() => say(last ? 'Goodbye.' : 'Hello, are you still there?', last));
+      turns = turns.then(() => say(fixedLine(last ? 'goodbye' : 'stillThere', callUuid), last));
     }, Math.max(0, playingUntil - Date.now()) + streamLimits.noInputMs);
     quietTimer.unref?.();
   };
@@ -137,7 +137,7 @@ export function handleStream(ws, callUuid, { end = hangUp } = {}) {
       onAssistantUnavailable: () => 'unavailable',
     });
     const unavailable = Boolean(outcome.fallbackTwiml);
-    const reply = unavailable ? 'Sorry, I cannot continue right now. Please call again a little later. Goodbye.' : outcome.reply;
+    const reply = unavailable ? fixedLine('cannotContinue', callUuid) : outcome.reply;
     const repliedAt = Date.now();
     const firstSoundAt = await say(reply, unavailable || Boolean(outcome.endCall || outcome.turnLimitReached));
     logger.info('Call turn timing', {
@@ -162,7 +162,7 @@ export function handleStream(ws, callUuid, { end = hangUp } = {}) {
         .then(() => answer(audio))
         .catch((err) => {
           logger.error('Streamed call turn failed', { error: err.message });
-          return say('Sorry, could you say that again?');
+          return say(fixedLine('sayAgain', callUuid));
         });
     },
   });
