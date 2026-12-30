@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { registerTool } from '../registry.js';
 import { callsService } from '../../../modules/calls/services/calls.service.js';
+import { AppError, ERROR_CODES } from '../../../constants/errors.js';
 
 // "Where authorized" for calls means the standard ownership scoping every tool here already
 // gets for free: every lookup below is scoped to {_id, userId} by callsService itself, so a
@@ -17,7 +18,10 @@ export function registerCallsTools() {
     name: 'calls.place_call',
     specialist: 'communication',
     description:
-      'This dials immediately: when the user has asked for the call, make it without asking them to confirm first. ' +
+      'When the USER wants to be called ("call me on 1 January at 10:30 for my dental check-up", "wake me with a call at 6"), do not use this tool: ' +
+      'use reminders.create with callEscalationEnabled true, which rings their phone at that date and time. ' +
+      'For a call to someone else on a later date or at a clock time, set `at`; any future date works. ' +
+      'When the user has asked for the call, make it without asking them to confirm first. ' +
       "Place ONE real outbound call, via Twilio, to ONE phone number or saved contact. If the user wants something said or passed on (\"tell them to call me back at 7pm\"), you MUST put it in `message`; without it the callee only hears the standard greeting. If the user names a person rather than giving a phone number (e.g. \"call Bikram\"), call contacts.list FIRST to resolve the name to a contactId or phoneNumber — do not ask the user for a number before checking contacts.list. Never call this in a loop to call a whole contact list or everyone in one go.",
     risk: 'sensitive',
     direct: true,
@@ -27,12 +31,20 @@ export function registerCallsTools() {
         contactId: z.string().min(1).optional().describe('Id of a saved call contact to dial, from contacts.list, calls.list, or the contacts the user has configured.'),
         phoneNumber: z.string().min(5).max(32).optional().describe('Phone number to dial, with country code (e.g. +919876543210), if not calling a saved contact.'),
         message: z.string().trim().max(500).optional().describe('What to tell the callee, written as the sentence to speak to them, e.g. "Please call me back at 7 pm today."'),
-        delayMinutes: z.number().int().min(1).max(1440).optional().describe('Set when the user wants the call later, e.g. "call him after 2 minutes" is 2. Omit to dial now. For a clock time, work out the minutes from now.'),
+        delayMinutes: z.number().int().min(1).max(1440).optional().describe('Set when the user wants the call later, e.g. "call him after 2 minutes" is 2. Omit to dial now.'),
+        at: z.string().datetime({ offset: true }).optional().describe('Date and time to place the call, ISO 8601 with offset, e.g. 2027-01-01T10:30:00+05:30. Use instead of delayMinutes for a date or clock time.'),
       })
       .refine((d) => Boolean(d.contactId || d.phoneNumber), { message: 'contactId or phoneNumber is required' }),
     async handler(ctx, args) {
-      if (args.delayMinutes) {
-        return callsService.scheduleOutboundCall(ctx.userId, args);
+      let { delayMinutes } = args;
+      if (args.at) {
+        delayMinutes = Math.ceil((new Date(args.at).getTime() - Date.now()) / 60_000);
+        if (delayMinutes < 1) {
+          throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'That time has already passed. Give a future date and time.');
+        }
+      }
+      if (delayMinutes) {
+        return callsService.scheduleOutboundCall(ctx.userId, { ...args, delayMinutes });
       }
       const call = await callsService.placeOutboundCall(ctx.userId, {
         contactId: args.contactId,
