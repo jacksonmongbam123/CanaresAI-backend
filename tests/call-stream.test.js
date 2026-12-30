@@ -142,4 +142,45 @@ describe('call audio', () => {
     assert.equal((await hear()).language, 'english');
     assert.equal(fixedLine('stillThere', 'lang-2'), 'Hello, are you still there?');
   });
+
+  it('speaks the greeting on the stream and stops when the caller says hi', async (t) => {
+    const { env } = await import('../config/env.js');
+    const { CallRepository } = await import('../src/modules/calls/calls.repository.js');
+    env.PLIVO_AUTH_ID ||= 'MA_TEST';
+    env.PLIVO_AUTH_TOKEN ||= 'token';
+    const real = globalThis.fetch;
+    let release;
+    const second = new Promise((resolve) => (release = resolve));
+    const wav = () => new Response(Buffer.concat([Buffer.from('RIFF....WAVEdata....'), Buffer.alloc(32_000)]));
+    t.mock.method(globalThis, 'fetch', async (url, opts) => {
+      const to = String(url);
+      if (to.endsWith('/TTS/Voices/')) return Response.json([{ voice_id: 'v1', name: 'prerna', languages: ['en'] }]);
+      if (!to.endsWith('/TTS/')) return real(url, opts);
+      if (String(opts.body).includes('second part')) await second;
+      return wav();
+    });
+    await CallRepository.create({
+      userId: 'u-hi', provider: 'twilio', providerCallId: 'stream-hi', direction: 'inbound', status: 'in_progress',
+      callerNumber: '+919000000002', receiverNumber: '+912200000000', metadata: { ownerName: 'Asha' },
+      startedAt: new Date().toISOString(),
+    });
+    const twiml = '<Response><Gather action="https://x.test/api/v1/webhooks/telephony/gather"><Say>The first part. The second part.</Say></Gather><Redirect>https://x.test/api/v1/webhooks/telephony/gather?noinput=1</Redirect></Response>';
+    const xml = stream.withStream(
+      plivo.toPlivoXml(twiml, { requestUrl: 'https://x.test/a', keepSpeak: true }), 'https://x.test/a', 'stream-hi'
+    );
+    assert.doesNotMatch(xml, /first part/);
+    const ws = new EventEmitter();
+    const sent = [];
+    Object.assign(ws, { readyState: 1, send: (m) => sent.push(JSON.parse(m)), close() {} });
+    stream.handleStream(ws, 'stream-hi', { end: async () => {} });
+    ws.emit('message', JSON.stringify({ event: 'start', start: { streamId: 's1' } }));
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(sent.filter((m) => m.event === 'playAudio').length, 1);
+    ws.emit('message', JSON.stringify({ event: 'media', media: { payload: tone(300, 8000).toString('base64') } }));
+    release();
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(sent.filter((m) => m.event === 'clearAudio').length, 1);
+    assert.equal(sent.filter((m) => m.event === 'playAudio').length, 1);
+    ws.emit('close');
+  });
 });

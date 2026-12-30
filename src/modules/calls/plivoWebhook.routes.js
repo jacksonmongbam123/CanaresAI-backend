@@ -2,9 +2,9 @@ import { Router } from 'express';
 import { AppError, ERROR_CODES } from '../../constants/errors.js';
 import { webhookRateLimiter } from '../../middleware/rateLimit.js';
 import { PLIVO_VERIFIED, speakAnyLanguage, toPlivoXml, toTwilioPayload, verifyPlivoSignature } from '../../services/telephony/plivo.adapter.js';
-import { getClip, hearCaller, multilingualCalls } from '../../services/telephony/callSpeech.js';
+import { fixedLine, getClip, hearCaller, multilingualCalls } from '../../services/telephony/callSpeech.js';
 import { koyalEnabled, withHumanVoice } from '../../services/telephony/koyal.js';
-import { streamingCalls, takeEnding, withStream } from '../../sockets/plivoStream.ws.js';
+import { streamingCalls, takeEnding, takeGreeting, withStream } from '../../sockets/plivoStream.ws.js';
 import { logger } from '../../utils/logger.js';
 import { CallRepository } from './calls.repository.js';
 import { callsService } from './services/calls.service.js';
@@ -55,13 +55,13 @@ function handle(method) {
       const repliedAt = Date.now();
       const human = koyalEnabled();
       let xml = toPlivoXml(result.twiml, { requestUrl: url, keepSpeak: human });
-      if (human) {
-        xml = await withHumanVoice(xml, url, (line) => (multilingualCalls() ? speakAnyLanguage(line, url) : line));
-      }
       // Forwarded calls go on over a live audio stream when that is switched on.
       if (method === 'handleIncomingWebhook' && streamingCalls() && multilingualCalls() && req.body?.CallUUID) {
         const call = await CallRepository.findOne({ providerCallId: req.body.CallUUID });
         if (call?.direction === 'inbound') xml = withStream(xml, url, req.body.CallUUID);
+      }
+      if (human) {
+        xml = await withHumanVoice(xml, url, (line) => (multilingualCalls() ? speakAnyLanguage(line, url) : line));
       }
       // Where the pause on a call goes, to be read in the server log.
       logger.info('Call turn timing', {
@@ -105,7 +105,9 @@ router.post('/stream-ended', (req, res, next) => {
     });
     if (!valid) throw new AppError(401, ERROR_CODES.WEBHOOK_VERIFICATION_FAILED, 'Invalid Plivo webhook signature');
 
-    const ending = takeEnding(req.body?.CallUUID) ?? { line: 'Sorry, could you say that again?' };
+    const ending = takeEnding(req.body?.CallUUID) ??
+      // The stream never opened: greet here instead.
+      { line: takeGreeting(req.body?.CallUUID) ?? fixedLine('sayAgain', req.body?.CallUUID) };
     const escape = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const gather = new URL('/api/v1/webhooks/telephony/gather', url).toString();
     const twiml = ending.hangUp

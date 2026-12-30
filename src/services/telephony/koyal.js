@@ -53,6 +53,15 @@ export async function koyalWav(text) {
   const voiceId = await voiceFor(languageOf(text));
   const key = `${voiceId}:${text}`;
   if (cache.has(key)) return cache.get(key);
+  // Kept as soon as it is asked for, so a line already being made is not made twice.
+  if (cache.size >= 100) cache.delete(cache.keys().next().value);
+  const audio = synthesize(voiceId, text);
+  cache.set(key, audio);
+  audio.catch(() => cache.delete(key));
+  return audio;
+}
+
+async function synthesize(voiceId, text) {
   const res = await fetch(api(''), {
     method: 'POST',
     headers: { Authorization: auth(), 'Content-Type': 'application/json' },
@@ -70,9 +79,6 @@ export async function koyalWav(text) {
   }
   const audio = Buffer.from(await res.arrayBuffer());
   if (!audio.length) throw new Error('Koyal returned no audio');
-  // Greetings and re-prompts repeat from call to call.
-  if (cache.size >= 100) cache.delete(cache.keys().next().value);
-  cache.set(key, audio);
   return audio;
 }
 

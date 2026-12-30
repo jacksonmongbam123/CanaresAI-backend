@@ -18,7 +18,8 @@ import { logger } from '../utils/logger.js';
 export const STREAM_PATH = '/ws/telephony/plivo';
 export const streamingCalls = () => process.env.CALL_STREAMING === 'true' && koyalEnabled();
 
-const BARGE_IN_MS = 400; // how long the caller must talk over the assistant to stop it
+// How long the caller must talk over the assistant to stop it: a short "hi" is enough.
+const BARGE_IN_MS = 200;
 export const streamLimits = { noInputMs: 8_000 };
 
 const token = (callUuid) => crypto.createHmac('sha256', env.PLIVO_AUTH_TOKEN || '').update(`stream:${callUuid}`).digest('hex');
@@ -35,6 +36,16 @@ export const takeEnding = (callUuid) => {
   return ending;
 };
 
+/** Greetings waiting to be spoken over the stream, where the caller can talk over them. */
+const greetings = new Map();
+export const takeGreeting = (callUuid) => {
+  const greeting = greetings.get(callUuid);
+  greetings.delete(callUuid);
+  return greeting;
+};
+const unescapeXml = (s) =>
+  s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+
 /** Puts <Stream> in front of the first "record a reply" step, which stays as the fallback. */
 export function withStream(xml, requestUrl, callUuid) {
   const listening = /<Record action="[^"]*"[^>]*\/>\s*<Redirect method="POST">[^<]*<\/Redirect>/;
@@ -43,7 +54,16 @@ export function withStream(xml, requestUrl, callUuid) {
   socket.protocol = 'wss:';
   socket.search = `?call=${encodeURIComponent(callUuid)}&amp;t=${token(callUuid)}`;
   const after = new URL('/api/v1/webhooks/plivo/stream-ended', requestUrl);
-  return xml.replace(
+  const start = xml.search(listening);
+  const spoken = /<Speak\b[^>]*>([\s\S]*?)<\/Speak>\s*/g;
+  const greeting = [...xml.slice(0, start).matchAll(spoken)].map((m) => unescapeXml(m[1]).trim()).join(' ');
+  if (greeting) {
+    greetings.set(callUuid, greeting);
+    setTimeout(() => greetings.delete(callUuid), 10 * 60_000).unref();
+    // Made now, so it is ready when the stream opens.
+    sentences(greeting).forEach((line) => koyalWav(line).catch(() => {}));
+  }
+  return (xml.slice(0, start).replace(spoken, '') + xml.slice(start)).replace(
     listening,
     `<Stream bidirectional="true" keepCallAlive="true" contentType="audio/x-mulaw;rate=8000">${socket}</Stream>\n  <Redirect method="POST">${after}</Redirect>`
   );
@@ -74,6 +94,10 @@ export function handleStream(ws, callUuid, { end = hangUp } = {}) {
   let closing = false;
   let missed = 0;
   let turns = Promise.resolve();
+  let interruptions = 0;
+  let saying = false;
+  let greeting = false; // the greeting is being made or heard
+  let missedGreeting = false;
 
   const send = (message) => ws.readyState === 1 && ws.send(JSON.stringify(message));
 
@@ -93,9 +117,13 @@ export function handleStream(ws, callUuid, { end = hangUp } = {}) {
     const clips = sentences(line).map((s) => koyalWav(s).then(wavToMulaw));
     clips.forEach((clip) => clip.catch(() => {}));
     let firstSoundAt = 0;
+    const heardBefore = interruptions;
+    saying = true;
     try {
       for (const clip of clips) {
         const audio = await clip;
+        // The caller has started talking: the rest of the line is dropped.
+        if (interruptions !== heardBefore) break;
         firstSoundAt ||= Date.now();
         send({
           event: 'playAudio',
@@ -110,6 +138,8 @@ export function handleStream(ws, callUuid, { end = hangUp } = {}) {
       setEnding(callUuid, { line, hangUp: thenHangUp });
       ws.close();
       return 0;
+    } finally {
+      saying = false;
     }
     if (thenHangUp) {
       closing = true;
@@ -134,8 +164,10 @@ export function handleStream(ws, callUuid, { end = hangUp } = {}) {
     const current = (await CallRepository.findOne({ providerCallId: callUuid })) ?? call;
     const outcome = await callConversationService.processSpeech(current, heard.text, `stream-${callUuid}`, {
       spokenLanguage: heard.language || 'unknown',
+      missedGreeting,
       onAssistantUnavailable: () => 'unavailable',
     });
+    missedGreeting = false;
     const unavailable = Boolean(outcome.fallbackTwiml);
     const reply = unavailable ? fixedLine('cannotContinue', callUuid) : outcome.reply;
     const repliedAt = Date.now();
@@ -152,7 +184,11 @@ export function handleStream(ws, callUuid, { end = hangUp } = {}) {
     silenceMs: Number(process.env.CALL_STREAM_SILENCE_MS) || 700,
     onStart: () => clearTimeout(quietTimer),
     onSpeaking: (ms) => {
-      if (!closing && ms >= BARGE_IN_MS && playingUntil > Date.now()) {
+      if (!closing && ms >= BARGE_IN_MS && (saying || playingUntil > Date.now())) {
+        missedGreeting ||= greeting;
+        greeting = false;
+        interruptions += 1;
+        saying = false;
         send({ event: 'clearAudio', streamId });
         playingUntil = 0;
       }
@@ -179,8 +215,13 @@ export function handleStream(ws, callUuid, { end = hangUp } = {}) {
       turns = turns.then(async () => {
         call = await CallRepository.findOne({ providerCallId: callUuid });
         if (!call) return ws.close();
-        // The greeting was played just before the stream opened.
-        waitForCaller();
+        const hello = takeGreeting(callUuid);
+        if (!hello) return waitForCaller();
+        greeting = true;
+        // Not awaited: what the caller says meanwhile is answered without waiting for the greeting.
+        void say(hello).then(() => {
+          setTimeout(() => (greeting = false), Math.max(0, playingUntil - Date.now())).unref();
+        });
       });
     } else if (msg.event === 'media' && msg.media?.payload) {
       detector.push(Buffer.from(msg.media.payload, 'base64'));

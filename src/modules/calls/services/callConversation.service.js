@@ -248,7 +248,7 @@ export const callConversationService = {
    * the conversation ends. Returns a transport-neutral outcome; `handleTurn`
    * turns it into TwiML, `relayTurn` returns it as plain text.
    */
-  async processSpeech(call, speech, requestId, { onAssistantUnavailable, spokenLanguage }) {
+  async processSpeech(call, speech, requestId, { onAssistantUnavailable, spokenLanguage, missedGreeting }) {
     let transcript = await loadTranscript(call);
     transcript = await appendTurns(transcript, [
       { speaker: 'caller', text: speech, timestampSeconds: 0 },
@@ -265,7 +265,7 @@ export const callConversationService = {
 
     let turn;
     try {
-      turn = await withinPhoneDeadline(this.askModel(call, transcript, requestId, spokenLanguage));
+      turn = await withinPhoneDeadline(this.askModel(call, transcript, requestId, spokenLanguage, missedGreeting));
     } catch (err) {
       if (err instanceof SlowReplyError && !alreadyHeld(transcript.turns)) {
         logger.warn('Call turn was too slow; asking the caller to repeat', { callId: String(call._id), requestId });
@@ -338,7 +338,7 @@ export const callConversationService = {
     }
   },
 
-  async askModel(call, transcript, requestId, spokenLanguage) {
+  async askModel(call, transcript, requestId, spokenLanguage, missedGreeting) {
     const faqs = await CallKnowledgeBaseRepository.findMany({ userId: call.userId, active: true });
     const knowledge =
       faqs.length > 0
@@ -360,6 +360,9 @@ export const callConversationService = {
       `Conversation so far:\n${flatten(transcript.turns ?? [])}`,
       spokenLanguage
         ? `The caller's last words were recognised as: ${spokenLanguage}. Reply in ${/^unknown$/i.test(spokenLanguage) ? 'the language they used' : spokenLanguage}, using only ${callLanguages().map(languageName).join(' or ')} and never any other language. Write it in its own script (Hindi in Devanagari). Keep the intent and topic fields in English.`
+        : '',
+      missedGreeting
+        ? 'The caller spoke over your greeting and may not have heard it: start by saying in a few words who you are.'
         : '',
       'Give the next thing to say.',
     ]
