@@ -51,6 +51,15 @@ export function callLanguages() {
 }
 export const languageName = (code) => (NAMES[code] ? NAMES[code][0].toUpperCase() + NAMES[code].slice(1) : code);
 
+/**
+ * The language every call is held in once the caller replies (CALL_REPLY_LANGUAGE,
+ * Hindi unless set). "auto" follows the caller instead.
+ */
+function replyLanguage() {
+  const code = codeOf(process.env.CALL_REPLY_LANGUAGE || 'hi');
+  return callLanguages().includes(code) ? code : '';
+}
+
 /** The last language each call was held in: the best guess when a turn is misheard. */
 const spoken = new Map();
 /** Full English sentences heard in a row on a call held in another language. */
@@ -66,6 +75,9 @@ function settle(callId, language, text) {
   const before = spoken.get(callId);
   if (ASKS_FOR_ENGLISH.test(text) && !ASKS_FOR_HINDI.test(text)) return 'en';
   if (ASKS_FOR_HINDI.test(text) && callLanguages().includes('hi')) return 'hi';
+  const set = replyLanguage();
+  // Stays with English only for a caller who asked for it.
+  if (set) return before === 'en' ? 'en' : set;
   if (language !== 'en' || !before || before === 'en') {
     englishRun.delete(callId);
     return language;
@@ -138,7 +150,9 @@ export async function transcribeTurn(audio, mimeType, { userId, requestId, callI
         prompt: `${HEAR_PROMPT} The speaker is using ${allowed.map(languageName).join(' or ')}.`,
       }
     );
-    return { text: String(res.output || '').trim(), language: NAMES[spoken.get(callId)] || '' };
+    const text = String(res.output || '').trim();
+    if (text && replyLanguage() && !spoken.has(callId)) remember(callId, replyLanguage());
+    return { text, language: NAMES[spoken.get(callId)] || '' };
   }
 }
 

@@ -107,6 +107,8 @@ describe('call audio', () => {
   });
 
   it('keeps a misheard turn in an allowed language', async (t) => {
+    process.env.CALL_REPLY_LANGUAGE = 'auto';
+    t.after(() => delete process.env.CALL_REPLY_LANGUAGE);
     const { groqAdapter } = await import('../src/services/ai/groq.adapter.js');
     const { transcribeTurn } = await import('../src/services/telephony/callSpeech.js');
     const forced = [];
@@ -131,6 +133,8 @@ describe('call audio', () => {
   });
 
   it('stays in Hindi through a short English word and in its own fixed lines', async (t) => {
+    process.env.CALL_REPLY_LANGUAGE = 'auto';
+    t.after(() => delete process.env.CALL_REPLY_LANGUAGE);
     const { groqAdapter } = await import('../src/services/ai/groq.adapter.js');
     const { fixedLine, transcribeTurn } = await import('../src/services/telephony/callSpeech.js');
     let heard = { output: 'मुझे बात करनी है', language: 'hindi' };
@@ -145,6 +149,21 @@ describe('call audio', () => {
     heard = { output: 'can you speak English', language: 'english' };
     assert.equal((await hear()).language, 'english');
     assert.equal(fixedLine('stillThere', 'lang-2'), 'Hello, are you still there?');
+  });
+
+  it('holds the call in Hindi from the first reply unless English is asked for', async (t) => {
+    const { groqAdapter } = await import('../src/services/ai/groq.adapter.js');
+    const { fixedLine, transcribeTurn } = await import('../src/services/telephony/callSpeech.js');
+    let output = 'hello I want to talk to him';
+    t.mock.method(groqAdapter, 'transcribeAudio', async () => ({ output, language: 'english' }));
+    const hear = () => transcribeTurn(Buffer.from('a'), 'audio/wav', { callId: 'lang-3' });
+    assert.equal((await hear()).language, 'hindi');
+    assert.equal((await hear()).language, 'hindi');
+    assert.match(fixedLine('stillThere', 'lang-3'), /क्या/);
+    output = 'please speak in English';
+    assert.equal((await hear()).language, 'english');
+    output = 'yes';
+    assert.equal((await hear()).language, 'english');
   });
 
   it('speaks the greeting on the stream and stops when the caller says hi', async (t) => {
