@@ -29,7 +29,7 @@ export const SPECIALISTS = {
   reminders: {
     id: 'reminders',
     label: 'Reminders',
-    description: "Creates, updates, completes and removes the user's reminders.",
+    description: "Creates, updates, completes and removes the user's reminders, tasks and daily planner entries.",
   },
   communication: {
     id: 'communication',

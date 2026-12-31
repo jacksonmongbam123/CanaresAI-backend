@@ -6,6 +6,7 @@ import { registerNotesTools } from './notes.tools.js';
 import { registerRemindersTools } from './reminders.tools.js';
 import { registerTasksTools } from './tasks.tools.js';
 import { registerNotifyTools } from './notify.tools.js';
+import { registerPlannerTools } from './planner.tools.js';
 import { registerOcrTools } from './ocr.tools.js';
 import { registerCallsTools } from './calls.tools.js';
 import { registerContactsTools } from './contacts.tools.js';
@@ -45,6 +46,7 @@ export function registerAllTools() {
   registerRemindersTools();
   registerTasksTools();
   registerNotifyTools();
+  registerPlannerTools();
   registerOcrTools();
   registerCallsTools();
   registerAppointmentsTools();
