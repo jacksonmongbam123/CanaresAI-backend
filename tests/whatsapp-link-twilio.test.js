@@ -8,6 +8,10 @@ Object.assign(process.env, {
   TWILIO_WHATSAPP_NUMBER: '+15550001111',
 });
 
+const { whatsappService } = await import('../src/modules/whatsapp/services/whatsapp.service.js');
+const { WhatsappConversationRepository, WhatsappMessageRepository } = await import(
+  '../src/modules/whatsapp/whatsapp.repository.js'
+);
 const { whatsappLinkService } = await import('../src/modules/whatsapp/services/whatsapp-link.service.js');
 
 describe('WhatsApp link code over Twilio', () => {
@@ -39,6 +43,32 @@ describe('WhatsApp link code over Twilio', () => {
     const code = /\d{6}/.exec(bodies.at(-1))[0];
     assert.ok(await whatsappLinkService.confirmLinkByCode('919000000002', code, 'twilio'));
     assert.equal(await whatsappLinkService.resendPendingCode('919000000002', 'twilio'), false);
+    mock.restoreAll();
+  });
+
+  it('reopens the chat window when a linked number replies, without filing the words', async () => {
+    mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ sid: 'SM3' }), { status: 201 }));
+    const phone = '919000000003';
+    await whatsappLinkService.requestLink('64b000000000000000000003', phone);
+    await whatsappLinkService.resendPendingCode(phone, 'twilio');
+    const sent = [];
+    mock.method(globalThis, 'fetch', async (url, options) => {
+      sent.push(options.body.get('Body'));
+      return new Response(JSON.stringify({ sid: 'SM4' }), { status: 201 });
+    });
+    await whatsappLinkService.resendPendingCode(phone, 'twilio');
+    await whatsappLinkService.confirmLinkByCode(phone, /\d{6}/.exec(sent.at(-1))[0], 'twilio');
+    await WhatsappConversationRepository.create({ customerPhone: phone, provider: 'twilio' });
+
+    await whatsappService.handleWebhook(
+      { From: `whatsapp:+${phone}`, To: 'whatsapp:+15550001111', Body: 'STOP', MessageSid: 'SMin1' },
+      'test',
+      'twilio'
+    );
+
+    const conversation = await WhatsappConversationRepository.findOne({ customerPhone: phone });
+    assert.ok(Date.now() - new Date(conversation.lastInboundAt).getTime() < 60_000);
+    assert.equal((await WhatsappMessageRepository.findMany({ customerPhone: phone })).length, 0);
     mock.restoreAll();
   });
 });

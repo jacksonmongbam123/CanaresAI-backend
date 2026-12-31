@@ -507,6 +507,16 @@ export const whatsappService = {
         const link = await whatsappLinkService.getVerifiedByPhone(phone);
         if (link) {
           await whatsappLinkService.touchInbound(link._id, incoming.timestamp ?? new Date().toISOString());
+          // WhatsApp's 24-hour window belongs to the phone number, not to whoever reads the
+          // message: a chat already open with this person becomes writable too. The words
+          // themselves stay with their assistant and are not filed in the inbox.
+          await WhatsappConversationRepository.updateOne(
+            { customerPhone: phone },
+            {
+              provider: normaliseWhatsappProvider(provider),
+              lastInboundAt: incoming.timestamp ?? new Date().toISOString(),
+            }
+          );
 
           // Meta opt-out/opt-in compliance, checked before anything reaches the
           // agent: these must work even if a run is mid-flight for this user.
