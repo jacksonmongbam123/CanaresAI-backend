@@ -21,6 +21,7 @@ import { decryptSensitiveText } from '../../../utils/crypto.js';
 import { phoneLookupCandidates, toDialablePhoneNumber } from '../../../utils/phone.js';
 import { UserRepository } from '../../auth/auth.repository.js';
 import { logger } from '../../../utils/logger.js';
+import { plannerService } from '../../planner/planner.service.js';
 import { multilingualCalls, noteSpoken } from '../../../services/telephony/callSpeech.js';
 import {
   CallContactRepository,
@@ -52,6 +53,31 @@ async function resolveAuthTokenByCallSid(callSid) {
   if (!call) return undefined;
   const settings = await CallSettingsRepository.findOne({ userId: call.userId });
   return decryptTenantToken(settings);
+}
+
+function planPrompt(tasks) {
+  const list = tasks.length === 1 ? tasks[0] : tasks.map((t, i) => `Task ${i + 1}: ${t}`).join('. ');
+  return `This is your 90 day plan for today. ${list.replace(/\.+$/, '')}. Say done when it is finished, or okay to do it later.`;
+}
+
+const ORDINALS = [/\b(first|one|1)\b|पहला/, /\b(second|two|2)\b|दूसरा/, /\b(third|three|3)\b|तीसरा/];
+
+/** Ticks off what the person says is done, and gives the closing line in their language. */
+async function answerPlanCall(call, payload) {
+  const speech = String(payload.SpeechResult || '').toLowerCase();
+  const hindi = payload.SpokenLanguage === 'hindi';
+  const { planDate, planTasks } = call.metadata;
+  const refused = /\b(not|haven'?t|didn'?t|nothing)\b|नहीं/.test(speech);
+  const finished = /\b(done|completed|complete|finished)\b|हो गया|कर लिया|कर दिया/.test(speech);
+  if (!finished || refused) {
+    return hindi ? 'ठीक है, यह आपके प्लानर में बाकी रहेगा। नमस्ते।' : 'Okay, it stays on your planner for today. Goodbye.';
+  }
+  const named = planTasks.filter((_, i) => ORDINALS[i]?.test(speech));
+  for (const task of named.length && !/\b(all|both)\b|सब|दोनों/.test(speech) ? named : planTasks) {
+    // Already ticked or edited since the call was placed: nothing to do.
+    await plannerService.complete(call.userId, planDate, task).catch(() => {});
+  }
+  return hindi ? 'बहुत बढ़िया, प्लानर में टिक कर दिया है। नमस्ते।' : 'Well done. I have ticked it off in your planner. Goodbye.';
 }
 
 /** One transcript per call: later text (recording transcription, provider callback) replaces earlier text. */
@@ -334,7 +360,7 @@ export const callsService = {
    * handleGatherWebhook run the short fixed script below (see those
    * functions) instead of the general AI call-assistant conversation.
    */
-  async placeReminderEscalationCall(userId, { reminderId, phoneNumber, title }) {
+  async placeReminderEscalationCall(userId, { reminderId, phoneNumber, title, plan }) {
     if (!twilioRestAdapter.isConfigured()) {
       throw new AppError(
         503,
@@ -379,7 +405,7 @@ export const callsService = {
       startedAt: new Date().toISOString(),
       endedAt: null,
       purpose: 'reminder_escalation',
-      metadata: { reminderId: String(reminderId), title },
+      metadata: { reminderId: String(reminderId), title, ...(plan ? { planDate: plan.date, planTasks: plan.tasks } : {}) },
     });
 
     emitToUser(userId, SOCKET_EVENTS.CALL_INCOMING, call);
@@ -597,10 +623,13 @@ export const callsService = {
       // AI call-assistant conversation — see placeReminderEscalationCall.
       if (outboundCall.purpose === 'reminder_escalation') {
         const title = outboundCall.metadata?.title || 'you have a reminder';
+        const tasks = outboundCall.metadata?.planTasks;
         return {
           deduplicated: false,
           twiml: telephonyAdapter.buildGatherTwiml({
-            prompt: `This is your reminder: ${title}. Say done if you have taken care of it.`,
+            prompt: tasks
+              ? planPrompt(tasks)
+              : `This is your reminder: ${title}. Say done if you have taken care of it.`,
             actionUrl: webhookUrl(params.url, 'gather'),
           }),
         };
@@ -801,6 +830,9 @@ export const callsService = {
     // directly instead of through callConversationService.handleTurn.
     const callSid = String(params.payload.CallSid || '');
     const call = callSid ? await CallRepository.findOne({ providerCallId: callSid }) : null;
+    if (call?.purpose === 'reminder_escalation' && call.metadata?.planTasks) {
+      return { twiml: telephonyAdapter.buildSayAndHangupTwiml(await answerPlanCall(call, params.payload)) };
+    }
     if (call?.purpose === 'reminder_escalation') {
       const speech = String(params.payload.SpeechResult || '').toLowerCase();
       const reminderId = call.metadata?.reminderId;

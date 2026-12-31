@@ -31,7 +31,7 @@ export const daySchema = z.object({
   morning: text,
   // One line for each hour from 6 am to 9 pm.
   schedule: lines(16),
-  todos: z.array(z.object({ text: z.string().max(300), done: flag, list: z.enum(['work', 'personal']).default('work') })).max(60).default([]),
+  todos: z.array(z.object({ text: z.string().max(300), done: flag, list: z.enum(['work', 'personal']).default('work'), plan: z.boolean().optional() })).max(60).default([]),
   calls: items(),
   emails: items(),
   appointments: items(),

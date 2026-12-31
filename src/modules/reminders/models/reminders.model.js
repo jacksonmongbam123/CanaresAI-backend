@@ -27,6 +27,9 @@ const reminderSchema = new Schema(
       index: true,
     },
     completedAt: { type: Date, default: null },
+    // The daily call of a 90-day Planner plan: it reads that day's to-dos and stops after endDate.
+    planner: { type: Boolean, default: false },
+    endDate: { type: String, default: null },
     // Id of the Google Calendar event mirroring this reminder, when one exists
     googleEventId: { type: String, default: null },
     // 'self' (default): the existing behaviour — push/in-app notification (and

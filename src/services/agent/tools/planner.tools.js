@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { registerTool } from '../registry.js';
+import { create90DayPlan, WEEKDAYS } from '../../../modules/planner/plan90.service.js';
 import { dateKeySchema } from '../../../modules/planner/planner.schema.js';
 import { plannerService, todayFor } from '../../../modules/planner/planner.service.js';
 
@@ -46,6 +47,34 @@ export function registerPlannerTools() {
     },
     summarize(result) {
       return `Added "${result.text}" to the planner for ${result.date}.`;
+    },
+  });
+
+  registerTool({
+    name: 'planner.plan90',
+    specialist: 'reminders',
+    description:
+      'Make a whole 90-day plan for a goal the user names ("plan 90 days to make me a better developer"): fills each day of the ' +
+      'Planner tab with a task and sets one daily phone call, ending after 90 days, that reads that day\'s task. Use it instead of ' +
+      'planner.add or reminders.create for this; it sets the call itself. It replaces an earlier 90-day plan. Before calling it, ' +
+      'ask once for anything not already said: the time of the daily call and hours a day. callTime is 24-hour HH:mm in the ' +
+      'user\'s own time. restDay has no tasks or call ("sunday" unless they say, "none" for every day). Put their current level ' +
+      'or what they want to focus on in background.',
+    risk: 'write',
+    idempotent: false,
+    args: z.object({
+      goal: z.string().trim().min(3).max(150),
+      callTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+      startDate: dateKeySchema.optional(),
+      hoursPerDay: z.number().min(0.25).max(12).optional(),
+      restDay: z.enum(['none', ...WEEKDAYS]).optional(),
+      background: z.string().max(600).optional(),
+    }),
+    async handler(ctx, args) {
+      return create90DayPlan(ctx.userId, args, ctx.requestId);
+    },
+    summarize(result) {
+      return `Planned ${result.taskDays} days from ${result.startDate} to ${result.endDate}. Daily call: ${result.dailyCall}`;
     },
   });
 

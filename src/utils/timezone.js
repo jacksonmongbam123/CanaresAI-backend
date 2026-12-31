@@ -95,6 +95,12 @@ function tzOffsetMinutes(timezone, now = new Date()) {
   }
 }
 
+/** The UTC instant of a wall-clock date ("2027-01-05") and time ("07:30") in the given zone. */
+export function localDateTimeToUtc(ymd, hhmm, timezone) {
+  const asUtc = new Date(`${ymd}T${hhmm}:00Z`);
+  return new Date(asUtc.getTime() - Math.round(tzOffsetMinutes(timezone, asUtc)) * 60_000);
+}
+
 /** Start and end of "today" (the given IANA timezone's calendar day),
  *  expressed as UTC Date instants — for querying records whose own timestamp
  *  is stored in UTC against a person's local day. */

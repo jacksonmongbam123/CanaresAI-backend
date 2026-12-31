@@ -1,6 +1,8 @@
 import { ReminderRepository } from '../modules/reminders/reminders.repository.js';
 import { notificationService } from '../services/email/notification.service.js';
 import { UserRepository } from '../modules/auth/auth.repository.js';
+import { planTasks } from '../modules/planner/plan90.service.js';
+import { todayFor } from '../modules/planner/planner.service.js';
 import { callsService } from '../modules/calls/services/calls.service.js';
 import { logger } from '../utils/logger.js';
 import { toDialablePhoneNumber } from '../utils/phone.js';
@@ -42,7 +44,20 @@ export async function processReminderEscalationJob(data) {
       return;
     }
 
+    // A 90-day plan call reads today's tasks; with none left (a rest day) it does not ring.
+    let plan;
+    if (reminder.planner) {
+      const date = await todayFor(userId);
+      const tasks = await planTasks(userId, date);
+      if (tasks.length === 0) {
+        await ReminderRepository.updateOne({ _id: reminderId, userId }, { escalationStatus: 'skipped' });
+        return;
+      }
+      plan = { date, tasks };
+    }
+
     await callsService.placeReminderEscalationCall(userId, {
+      plan,
       reminderId,
       phoneNumber: toDialablePhoneNumber(user.phoneNumber),
       title: reminder.title,

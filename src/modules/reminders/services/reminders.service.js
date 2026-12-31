@@ -145,7 +145,8 @@ const RRULE_BY_RECURRENCE = {
 export function mirrorPayload(reminder) {
   const start = new Date(reminder.scheduledAtUtc);
   const end = new Date(start.getTime() + MIRROR_MINUTES * 60 * 1000);
-  const recurrence = RRULE_BY_RECURRENCE[reminder.recurrenceRule];
+  const until = reminder.endDate ? `;UNTIL=${reminder.endDate.replace(/-/g, '')}T235959Z` : '';
+  const recurrence = RRULE_BY_RECURRENCE[reminder.recurrenceRule] && RRULE_BY_RECURRENCE[reminder.recurrenceRule] + until;
   return {
     summary: reminder.title,
     description: 'Reminder from CanaresAI',
@@ -358,6 +359,7 @@ export const remindersService = {
       category: REMINDER_CATEGORIES.includes(input.category) ? input.category : 'general',
       status: 'scheduled',
       completedAt: null,
+      ...(input.planner ? { planner: true, endDate: input.endDate ?? null } : {}),
       deliveryChannel,
       recipientName: deliveryChannel === 'whatsapp' ? String(input.recipientName || '').trim() || null : null,
       recipientPhoneNumber,

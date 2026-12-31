@@ -10,6 +10,7 @@ import { enqueueJob } from '../queues/producers/job.producer.js';
 import { notificationService } from '../services/email/notification.service.js';
 import { sendOwnerWhatsapp } from '../services/whatsapp/self-notify.js';
 import { emitToUser } from '../sockets/events.js';
+import { localDateYMD } from '../utils/timezone.js';
 import { logger } from '../utils/logger.js';
 
 // Reminders-to-a-contact go out over Twilio's WhatsApp number specifically
@@ -141,7 +142,8 @@ export async function processReminderJob(data) {
   }
 
   // Handle recurrence
-  const nextDate = computeNextFutureOccurrence(reminder.scheduledAtUtc, reminder.recurrenceRule);
+  let nextDate = computeNextFutureOccurrence(reminder.scheduledAtUtc, reminder.recurrenceRule);
+  if (nextDate && reminder.endDate && localDateYMD(reminder.timezone, nextDate) > reminder.endDate) nextDate = null;
   if (nextDate) {
     const nextOccKey = occurrenceKeyFor(reminderId, nextDate);
     await ReminderRepository.updateOne(
