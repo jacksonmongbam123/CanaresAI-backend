@@ -26,6 +26,16 @@ import { processWhatsappOutboundJob } from './whatsapp-outbound.worker.js';
 
 const activeWorkers = [];
 const EVENT_REMINDER_POLL_MS = 60_000;
+
+// Upstash bills per Redis command, and BullMQ's defaults keep every worker
+// asking for work even when there is none: each of these queues re-checked
+// every 5 seconds and scanned for stalled jobs every 30. A new job still wakes
+// its worker at once, so waiting longer on an empty queue delays nothing.
+// (While a queue holds a delayed job BullMQ caps the wait at 10 seconds.)
+export const IDLE_WORKER_OPTIONS = {
+  drainDelay: 300, // seconds
+  stalledInterval: 5 * 60_000, // milliseconds; only matters after a crash mid-job
+};
 let eventReminderInterval = null;
 let morningBriefingInterval = null;
 
@@ -63,6 +73,7 @@ export async function startWorkers() {
           {
             connection,
             concurrency: entry.concurrency,
+            ...IDLE_WORKER_OPTIONS,
           }
         );
 
