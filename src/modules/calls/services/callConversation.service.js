@@ -5,7 +5,7 @@ import { sendOwnerWhatsapp } from '../../../services/whatsapp/self-notify.js';
 import { QUEUES } from '../../../constants/events.js';
 import { enqueueJob } from '../../../queues/producers/job.producer.js';
 import { aiGateway } from '../../../services/ai/ai.gateway.js';
-import { callLanguages, fixedLine, isDevanagari, languageName } from '../../../services/telephony/callSpeech.js';
+import { callLanguageOf, callLanguages, fixedLine, isDevanagari, languageName } from '../../../services/telephony/callSpeech.js';
 import { telephonyAdapter } from '../../../services/telephony/telephony.adapter.js';
 import { logger } from '../../../utils/logger.js';
 import { alreadyHeld, SlowReplyError, withinPhoneDeadline } from '../../../utils/phoneDeadline.js';
@@ -187,7 +187,7 @@ export const callConversationService = {
         );
       }
       return telephonyAdapter.buildGatherTwiml({
-        prompt: personal ? fixedLine('stillThere', callSid) : NO_INPUT_PROMPTS[Math.min(noInput, NO_INPUT_PROMPTS.length) - 1] ?? NO_INPUT_PROMPTS[0],
+        prompt: personal || callLanguageOf(callSid) === 'hi' ? fixedLine('stillThere', callSid) : NO_INPUT_PROMPTS[Math.min(noInput, NO_INPUT_PROMPTS.length) - 1] ?? NO_INPUT_PROMPTS[0],
         actionUrl: this.gatherUrl(url, 0),
         noInputUrl: this.gatherUrl(url, noInput + 1),
       });

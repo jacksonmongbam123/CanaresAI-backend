@@ -21,6 +21,7 @@ import { decryptSensitiveText } from '../../../utils/crypto.js';
 import { phoneLookupCandidates, toDialablePhoneNumber } from '../../../utils/phone.js';
 import { UserRepository } from '../../auth/auth.repository.js';
 import { logger } from '../../../utils/logger.js';
+import { multilingualCalls, noteSpoken } from '../../../services/telephony/callSpeech.js';
 import {
   CallContactRepository,
   CallEventRepository,
@@ -787,6 +788,14 @@ export const callsService = {
       throw new AppError(401, ERROR_CODES.WEBHOOK_VERIFICATION_FAILED, 'Invalid telephony webhook signature');
     }
 
+    // Twilio names no language with what it heard. Added after the signature check, which
+    // covers only what Twilio itself sent.
+    const { payload } = params;
+    if (multilingualCalls() && payload.SpeechResult && payload.SpokenLanguage === undefined) {
+      const heard = noteSpoken(String(payload.CallSid || ''), String(payload.SpeechResult));
+      params = { ...params, payload: { ...payload, SpokenLanguage: heard } };
+    }
+
     // A reminder-escalation call never reaches the general AI conversation
     // engine — it has exactly one turn to understand, so it's handled here
     // directly instead of through callConversationService.handleTurn.
@@ -795,7 +804,7 @@ export const callsService = {
     if (call?.purpose === 'reminder_escalation') {
       const speech = String(params.payload.SpeechResult || '').toLowerCase();
       const reminderId = call.metadata?.reminderId;
-      if (reminderId && /\bdone\b|\bcomplete/.test(speech)) {
+      if (reminderId && /\bdone\b|\bcomplete|हो गया|कर दिया/.test(speech)) {
         // Completing a repeating reminder would end the whole series (next month's EMI too).
         const reminder = await remindersService.getOne(call.userId, reminderId).catch(() => null);
         if (reminder?.reminder?.recurrenceRule && reminder.reminder.recurrenceRule !== 'none') {

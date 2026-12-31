@@ -220,3 +220,17 @@ describe('call audio', () => {
     ws.emit('close');
   });
 });
+
+it('a Twilio call listens for Hindi and English, and speaks Hindi only in Hindi', async () => {
+  const { telephonyAdapter } = await import('../src/services/telephony/telephony.adapter.js');
+  const { noteSpoken } = await import('../src/services/telephony/callSpeech.js');
+  const xml = telephonyAdapter.buildGatherTwiml({ prompt: 'नमस्ते', actionUrl: 'https://a.test/g', noInputUrl: 'https://a.test/n' });
+  assert.match(xml, /speechModel="deepgram_nova-3"/);
+  assert.match(xml, /<Gather[^>]*language="multi"/);
+  assert.match(xml, /<Say[^>]*language="hi-IN"/);
+  const english = telephonyAdapter.buildGatherTwiml({ prompt: 'Hello', actionUrl: 'https://a.test/g' });
+  assert.doesNotMatch(english, /hi-IN/);
+  delete process.env.CALL_REPLY_LANGUAGE;
+  assert.equal(noteSpoken('CA-en', 'Yes, tomorrow at five works.'), 'english');
+  assert.equal(noteSpoken('CA-hi', 'हाँ, कल पाँच बजे ठीक है'), 'hindi');
+});

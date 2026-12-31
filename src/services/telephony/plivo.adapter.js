@@ -126,8 +126,9 @@ export function speakAnyLanguage(xml, requestUrl) {
 export function toPlivoXml(twiml, { requestUrl, keepSpeak = false }) {
   const voice = env.PLIVO_VOICE;
   const language = env.TELEPHONY_LANGUAGE;
+  // "multi" is Twilio's word; Plivo has to be told one language.
   const listen = (action, lang = language) =>
-    `<GetInput inputType="speech" action="${action}" method="POST" language="${lang}" executionTimeout="15" speechEndTimeout="auto">`;
+    `<GetInput inputType="speech" action="${action}" method="POST" language="${lang === 'multi' ? language : lang}" executionTimeout="15" speechEndTimeout="auto">`;
 
   const recorded = new URL('/api/v1/webhooks/plivo/recording', requestUrl).toString();
 

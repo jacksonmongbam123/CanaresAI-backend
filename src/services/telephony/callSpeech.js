@@ -121,6 +121,13 @@ function remember(callId, language) {
   spoken.set(callId, language);
 }
 
+/** The language of words Twilio wrote down itself, which arrive with no language named. */
+export function noteSpoken(callId, text) {
+  const language = settle(callId, isDevanagari(text) ? 'hi' : 'en', text);
+  remember(callId, language);
+  return NAMES[language] || '';
+}
+
 export async function transcribeTurn(audio, mimeType, { userId, requestId, callId } = {}) {
   const base64 = audio.toString('base64');
   const allowed = callLanguages();

@@ -61,7 +61,7 @@ function systemInstruction(appointment) {
     '',
     'How to speak:',
     '- Your words are read aloud over a phone line. Reply in one to three short sentences.',
-    '- Plain spoken English only. No lists, no markdown, no emoji, no URLs.',
+    '- Plain spoken words: English, unless the person you are talking to speaks Hindi. No lists, no markdown, no emoji, no URLs.',
     '- Have a two-way conversation, not a questionnaire. First respond to what they just said: answer their question, or acknowledge their answer in a few words. Only then ask your next thing.',
     '- Ask one thing at a time, then wait for the answer.',
     '- If they ask something about the booking, such as the name, the reason or another day, answer from what you know here before going on.',
@@ -159,6 +159,9 @@ export const appointmentConversationService = {
   /** One turn. Always resolves to TwiML, like callConversationService.handleTurn. */
   async handleTurn({ call, url, payload, requestId }) {
     const speech = String(payload.SpeechResult || '').trim();
+    const inHindi = payload.SpokenLanguage === 'hindi';
+    // Set when the reply was recorded and its language detected (see twilioListen.js).
+    const spokenLanguage = String(payload.SpokenLanguage || '');
     const noInput = Number(new URL(url).searchParams.get('noinput') || 0);
 
     const appointment = await appointmentsService.findForCall(call);
@@ -200,6 +203,7 @@ export const appointmentConversationService = {
           `Conversation so far:\n${flatten(transcript.turns ?? [])}`,
           `Current date and time (UTC): ${new Date().toISOString()}`,
           'Give the next thing to say.',
+          inHindi ? 'The person just spoke Hindi: write "reply" in Hindi, in Devanagari script.' : 'Write "reply" in English.',
         ].join('\n\n'),
         {
           userId: call.userId,

@@ -15,9 +15,24 @@ function escapeXml(value) {
 const VOICE = env.TELEPHONY_VOICE || 'Polly.Aditi';
 const LANGUAGE = env.TELEPHONY_LANGUAGE || 'en-IN';
 
+const DEVANAGARI = /[\u0900-\u097F]/;
+
+/**
+ * How Twilio listens. Told one language, it cannot hear the other, so by default it uses the
+ * model that follows English and Hindi as spoken. CALL_MULTILINGUAL=false, or another
+ * TWILIO_SPEECH_MODEL, goes back to listening in TELEPHONY_LANGUAGE only.
+ */
+function speechSettings(language) {
+  const model = process.env.TWILIO_SPEECH_MODEL || 'deepgram_nova-3';
+  if (process.env.CALL_MULTILINGUAL === 'false') return { model: 'phone_call', language };
+  return { model, language: model === 'deepgram_nova-3' ? 'multi' : language };
+}
+
 /** Every spoken line goes through here so the whole call keeps one voice. */
 function sayTag(text, { voice = VOICE, language = LANGUAGE } = {}) {
-  return `<Say voice="${escapeXml(voice)}" language="${escapeXml(language)}">${escapeXml(text)}</Say>`;
+  // A Hindi line needs the Hindi setting of the voice.
+  const spoken = DEVANAGARI.test(text) ? 'hi-IN' : language;
+  return `<Say voice="${escapeXml(voice)}" language="${escapeXml(spoken)}">${escapeXml(text)}</Say>`;
 }
 
 function twiml(...lines) {
@@ -80,10 +95,11 @@ export const telephonyAdapter = {
    */
   buildGatherTwiml({ preamble, prompt, actionUrl, noInputUrl, language = LANGUAGE, voice = VOICE, timeoutSeconds = 5 }) {
     const say = prompt ? sayTag(prompt, { voice, language }) : '';
+    const hearing = speechSettings(language);
     const gather = [
       `<Gather input="speech" action="${escapeXml(actionUrl)}" method="POST"`,
-      ` speechTimeout="1" speechModel="phone_call" timeout="${Number(timeoutSeconds)}"`,
-      ` language="${escapeXml(language)}">`,
+      ` speechTimeout="1" speechModel="${escapeXml(hearing.model)}" timeout="${Number(timeoutSeconds)}"`,
+      ` language="${escapeXml(hearing.language)}">`,
     ].join('');
     // A preamble sits outside <Gather>, so the callee's "hello?" cannot cut it off.
     const lines = preamble ? [sayTag(preamble, { voice, language }), gather] : [gather];
