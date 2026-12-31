@@ -151,7 +151,20 @@ describe('call audio', () => {
     assert.equal(fixedLine('stillThere', 'lang-2'), 'Hello, are you still there?');
   });
 
-  it('holds the call in Hindi from the first reply unless English is asked for', async (t) => {
+  it('answers in the language the caller starts in', async (t) => {
+    const { groqAdapter } = await import('../src/services/ai/groq.adapter.js');
+    const { transcribeTurn } = await import('../src/services/telephony/callSpeech.js');
+    let heard = { output: 'hello I want to talk to him', language: 'english' };
+    t.mock.method(groqAdapter, 'transcribeAudio', async () => heard);
+    const hear = () => transcribeTurn(Buffer.from('a'), 'audio/wav', { callId: 'lang-4' });
+    assert.equal((await hear()).language, 'english');
+    heard = { output: 'मुझे बात करनी है', language: 'hindi' };
+    assert.equal((await hear()).language, 'hindi');
+  });
+
+  it('can be pinned to Hindi from the first reply unless English is asked for', async (t) => {
+    process.env.CALL_REPLY_LANGUAGE = 'hi';
+    t.after(() => delete process.env.CALL_REPLY_LANGUAGE);
     const { groqAdapter } = await import('../src/services/ai/groq.adapter.js');
     const { fixedLine, transcribeTurn } = await import('../src/services/telephony/callSpeech.js');
     let output = 'hello I want to talk to him';

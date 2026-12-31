@@ -52,11 +52,11 @@ export function callLanguages() {
 export const languageName = (code) => (NAMES[code] ? NAMES[code][0].toUpperCase() + NAMES[code].slice(1) : code);
 
 /**
- * The language every call is held in once the caller replies (CALL_REPLY_LANGUAGE,
- * Hindi unless set). "auto" follows the caller instead.
+ * A call follows the caller's own language unless CALL_REPLY_LANGUAGE pins one
+ * (e.g. "hi") for every call once the caller replies.
  */
 function replyLanguage() {
-  const code = codeOf(process.env.CALL_REPLY_LANGUAGE || 'hi');
+  const code = codeOf(process.env.CALL_REPLY_LANGUAGE || 'auto');
   return callLanguages().includes(code) ? code : '';
 }
 
