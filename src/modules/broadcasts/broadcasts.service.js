@@ -18,7 +18,7 @@ export const BroadcastRepository = new CollectionRepository('broadcasts', Broadc
 /** Every message and call costs money and lands on someone's phone, so each is bounded. */
 export const broadcastLimits = { whatsapp: 200, calls: 50, perDay: 500, callGapMs: 2_000 };
 
-const LABEL = { reminder: 'Reminder', event: 'Event', task: 'Task', note: 'Note', invitation: 'Invitation' };
+const LABEL = { reminder: 'Reminder', event: 'Event', task: 'Task', note: 'Note', invitation: 'Invitation', pitch: 'Call' };
 const invalid = (message) => new AppError(400, ERROR_CODES.VALIDATION_ERROR, message);
 const jobId = (id) => `broadcast_${id}`;
 
@@ -51,6 +51,16 @@ function pick(contacts, to) {
   return contacts.filter((c) => ids.has(c.id));
 }
 
+async function assertDailyLimit(userId, adding) {
+  const recent = await BroadcastRepository.findMany({ userId }, { sort: { createdAt: -1 }, limit: 1000 });
+  const today = recent
+    .filter((b) => b.status !== 'cancelled' && Date.now() - new Date(b.createdAt).getTime() < 24 * 60 * 60 * 1000)
+    .reduce((n, b) => n + b.recipients.length, 0);
+  if (today + adding > broadcastLimits.perDay) {
+    throw new AppError(429, ERROR_CODES.RATE_LIMITED, `You can send to ${broadcastLimits.perDay} people a day; ${today} already today.`);
+  }
+}
+
 const counts = (b, channel) => ({
   sent: b.recipients.filter((r) => r[channel] === 'sent').length,
   failed: b.recipients.filter((r) => r[channel] && r[channel] !== 'sent').length,
@@ -61,6 +71,7 @@ export function present(b) {
     id: String(b._id),
     kind: b.kind,
     message: b.message,
+    people: b.recipients.length === 1 ? b.recipients[0].name : null,
     via: b.via,
     scheduledAtUtc: b.scheduledAtUtc,
     status: b.status,
@@ -79,7 +90,7 @@ export const broadcastsService = {
   },
 
   async list(userId) {
-    const rows = await BroadcastRepository.findMany({ userId }, { sort: { createdAt: -1 }, limit: 10 });
+    const rows = await BroadcastRepository.findMany({ userId }, { sort: { createdAt: -1 }, limit: 50 });
     return rows.map(present);
   },
 
@@ -99,13 +110,7 @@ export const broadcastsService = {
   async create(userId, { to, kind, message, via, at }) {
     if (at && new Date(at).getTime() < Date.now() - 60_000) throw invalid('Choose a time in the future.');
     const chosen = await this.preview(userId, { to, via });
-    const recent = await BroadcastRepository.findMany({ userId }, { sort: { createdAt: -1 }, limit: 100 });
-    const today = recent
-      .filter((b) => b.status !== 'cancelled' && Date.now() - new Date(b.createdAt).getTime() < 24 * 60 * 60 * 1000)
-      .reduce((n, b) => n + b.recipients.length, 0);
-    if (today + chosen.length > broadcastLimits.perDay) {
-      throw new AppError(429, ERROR_CODES.RATE_LIMITED, `You can send to ${broadcastLimits.perDay} people a day; ${today} already today.`);
-    }
+    await assertDailyLimit(userId, chosen.length);
     const scheduledAtUtc = new Date(at ?? Date.now());
     const broadcast = await BroadcastRepository.create({
       userId,
@@ -118,6 +123,47 @@ export const broadcastsService = {
     });
     await this.queue(broadcast);
     return present(broadcast);
+  },
+
+  /**
+   * An Excel sheet where every row has its own words, and maybe its own time.
+   * Rows are checked first, so nothing is sent from a sheet with a mistake in
+   * it. New numbers are saved to Contacts. Rows due together share one send.
+   */
+  async createBulk(userId, { kind, rows }) {
+    const calls = rows.filter((r) => r.via.includes('call')).length;
+    if (calls > broadcastLimits.calls) throw invalid(`That is ${calls} calls. One upload places at most ${broadcastLimits.calls}.`);
+    if (rows.length > broadcastLimits.whatsapp) throw invalid(`One upload takes at most ${broadcastLimits.whatsapp} rows.`);
+
+    const groups = new Map();
+    rows.forEach((row, index) => {
+      const where = `Row ${index + 2}`;
+      const phoneNumber = normalizePhoneNumber(row.phoneNumber);
+      if (!phoneNumber) throw invalid(`${where}: invalid mobile number.`);
+      if (row.at && new Date(row.at).getTime() < Date.now() - 60_000) throw invalid(`${where}: that time has already passed.`);
+      const via = [...new Set(row.via)].sort();
+      const key = `${row.at ?? ''}|${via.join()}`;
+      if (!groups.has(key)) groups.set(key, { at: row.at, via, recipients: [] });
+      groups.get(key).recipients.push({ name: row.name, phoneNumber, message: row.message, whatsapp: null, call: null });
+    });
+    await assertDailyLimit(userId, rows.length);
+
+    const { added } = await callsService.createContacts(userId, rows.map((r) => ({ name: r.name, phoneNumber: r.phoneNumber, notes: '' })));
+    for (const group of groups.values()) {
+      const [first] = group.recipients;
+      const same = group.recipients.every((r) => r.message === first.message);
+      const broadcast = await BroadcastRepository.create({
+        userId,
+        kind,
+        message: same ? first.message : `${group.recipients.length} personal messages`,
+        via: group.via,
+        scheduledAtUtc: new Date(group.at ?? Date.now()),
+        status: 'scheduled',
+        recipients: group.recipients,
+      });
+      await this.queue(broadcast);
+    }
+    return { scheduled: rows.length, contactsAdded: added };
   },
 
   async queue(broadcast) {
@@ -145,12 +191,10 @@ export const broadcastsService = {
     if (!broadcast) return;
     const userId = String(broadcast.userId);
     const sender = (await UserRepository.findById(userId))?.name ?? 'CanaresAI';
-    const words = broadcast.message.replace(/\s+/g, ' ').trim();
-    const text = `${LABEL[broadcast.kind]}: ${words}`;
+    const summaryText = `${LABEL[broadcast.kind]}: ${broadcast.message.replace(/\s+/g, ' ').trim()}`;
     // A kind's own template already says what it is. The reminder template says
     // "reminder" itself, so only the other kinds carry their name into it.
     const own = broadcast.via.includes('whatsapp') ? await approvedTemplate(broadcast.kind) : null;
-    const variable = own || broadcast.kind === 'reminder' ? words : text;
     const recipients = broadcast.recipients.map((r) => ({ ...r }));
 
     const attempt = async (recipient, channel, run) => {
@@ -164,6 +208,11 @@ export const broadcastsService = {
     };
 
     for (const recipient of recipients) {
+      const words = (recipient.message || broadcast.message).replace(/\s+/g, ' ').trim();
+      const text = `${LABEL[broadcast.kind]}: ${words}`;
+      const variable = own || broadcast.kind === 'reminder' ? words : text;
+      // A call pitch is written to be spoken as it stands.
+      const spoken = broadcast.kind === 'pitch' ? words : `A message from ${sender}. ${text}`;
       if (broadcast.via.includes('whatsapp') && !recipient.whatsapp) {
         const template = own ?? env.TWILIO_WHATSAPP_REMINDER_CONTENT_SID;
         await attempt(recipient, 'whatsapp', () =>
@@ -179,7 +228,7 @@ export const broadcastsService = {
       }
       if (broadcast.via.includes('call') && !recipient.call) {
         await attempt(recipient, 'call', () =>
-          callsService.placeOutboundCall(userId, { phoneNumber: recipient.phoneNumber, message: `A message from ${sender}. ${text}` })
+          callsService.placeOutboundCall(userId, { phoneNumber: recipient.phoneNumber, message: spoken })
         );
         await new Promise((r) => setTimeout(r, broadcastLimits.callGapMs));
       }
@@ -192,7 +241,7 @@ export const broadcastsService = {
       summary.call && `Calls: ${summary.call.sent} placed, ${summary.call.failed} failed`,
     ].filter(Boolean).join('. ');
     await notificationService
-      .dispatch({ userId, type: 'system', title: 'Sent to your contacts', body: `${text}. ${line}.`, idempotencyKey: `broadcast:${id}`, metadata: { broadcastId: id } })
+      .dispatch({ userId, type: 'system', title: 'Sent to your contacts', body: `${summaryText}. ${line}.`, idempotencyKey: `broadcast:${id}`, metadata: { broadcastId: id } })
       .catch((err) => logger.warn('Broadcast notice failed', { id, error: err.message }));
   },
 
