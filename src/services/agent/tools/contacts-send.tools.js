@@ -11,7 +11,7 @@ import { registerTool } from '../registry.js';
 import { localTime } from './reminders.tools.js';
 
 const shared = {
-  kind: z.enum(['reminder', 'event', 'task', 'note']),
+  kind: z.enum(['reminder', 'event', 'task', 'note', 'invitation']),
   message: z.string().trim().min(1).max(500),
   via: z.array(z.enum(['whatsapp', 'call'])).min(1),
   at: z.string().datetime({ offset: true }).optional(),

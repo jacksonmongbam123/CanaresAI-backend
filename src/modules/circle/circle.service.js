@@ -150,7 +150,7 @@ export const circleService = {
         key: `circle-request:${link._id}`,
         title: 'Friend request',
         body: text,
-        whatsapp: { kind: 'friend', title: text },
+        whatsapp: { kind: 'friend', title: text, from: `${user.name} (${user.phoneNumber})` },
       });
     }
     return this.overview(userId);

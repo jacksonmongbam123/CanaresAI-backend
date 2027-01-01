@@ -5,6 +5,7 @@ import { cancelScheduledJob, enqueueJob } from '../../queues/producers/job.produ
 import { notificationService } from '../../services/email/notification.service.js';
 import { logger } from '../../utils/logger.js';
 import { normalizePhoneNumber } from '../../utils/phone.js';
+import { approvedTemplate } from '../../services/whatsapp/templates.js';
 import { CollectionRepository } from '../../utils/store.js';
 import { UserRepository } from '../auth/auth.repository.js';
 import { CallContactRepository } from '../calls/calls.repository.js';
@@ -17,7 +18,7 @@ export const BroadcastRepository = new CollectionRepository('broadcasts', Broadc
 /** Every message and call costs money and lands on someone's phone, so each is bounded. */
 export const broadcastLimits = { whatsapp: 200, calls: 50, perDay: 500, callGapMs: 2_000 };
 
-const LABEL = { reminder: 'Reminder', event: 'Event', task: 'Task', note: 'Note' };
+const LABEL = { reminder: 'Reminder', event: 'Event', task: 'Task', note: 'Note', invitation: 'Invitation' };
 const invalid = (message) => new AppError(400, ERROR_CODES.VALIDATION_ERROR, message);
 const jobId = (id) => `broadcast_${id}`;
 
@@ -144,7 +145,12 @@ export const broadcastsService = {
     if (!broadcast) return;
     const userId = String(broadcast.userId);
     const sender = (await UserRepository.findById(userId))?.name ?? 'CanaresAI';
-    const text = `${LABEL[broadcast.kind]}: ${broadcast.message.replace(/\s+/g, ' ').trim()}`;
+    const words = broadcast.message.replace(/\s+/g, ' ').trim();
+    const text = `${LABEL[broadcast.kind]}: ${words}`;
+    // A kind's own template already says what it is. The reminder template says
+    // "reminder" itself, so only the other kinds carry their name into it.
+    const own = broadcast.via.includes('whatsapp') ? await approvedTemplate(broadcast.kind) : null;
+    const variable = own || broadcast.kind === 'reminder' ? words : text;
     const recipients = broadcast.recipients.map((r) => ({ ...r }));
 
     const attempt = async (recipient, channel, run) => {
@@ -159,14 +165,14 @@ export const broadcastsService = {
 
     for (const recipient of recipients) {
       if (broadcast.via.includes('whatsapp') && !recipient.whatsapp) {
-        const template = env.TWILIO_WHATSAPP_REMINDER_CONTENT_SID;
+        const template = own ?? env.TWILIO_WHATSAPP_REMINDER_CONTENT_SID;
         await attempt(recipient, 'whatsapp', () =>
           whatsappService.sendMessage(userId, {
             to: recipient.phoneNumber,
             provider: 'twilio',
             forceProvider: true,
             ...(template
-              ? { templateName: template, components: { 1: `${text} (from ${sender})` } }
+              ? { templateName: template, components: { 1: `${variable} (from ${sender})` } }
               : { body: `${text} (from ${sender})` }),
           })
         );

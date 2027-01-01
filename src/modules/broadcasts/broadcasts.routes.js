@@ -11,7 +11,7 @@ const createSchema = z.object({
     z.object({ letters: z.array(z.string().trim().length(1)).min(1) }),
     z.object({ ids: z.array(z.string().min(1)).min(1).max(200) }),
   ]),
-  kind: z.enum(['reminder', 'event', 'task', 'note']),
+  kind: z.enum(['reminder', 'event', 'task', 'note', 'invitation']),
   message: z.string().trim().min(1).max(500),
   via: z.array(z.enum(['whatsapp', 'call'])).min(1),
   at: z.string().datetime().nullable().optional(),

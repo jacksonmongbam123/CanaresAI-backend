@@ -97,6 +97,12 @@ const envSchema = z.object({
   // Twilio, not Meta, see reminder.worker.js) fires outside the 24-hour window.
   // Twilio addresses templates by ContentSid, not Meta's name+language pair.
   TWILIO_WHATSAPP_REMINDER_CONTENT_SID: optionalString,
+  // Replace the built-in template ids for the other kinds of message.
+  TWILIO_WHATSAPP_EVENT_CONTENT_SID: optionalString,
+  TWILIO_WHATSAPP_TASK_CONTENT_SID: optionalString,
+  TWILIO_WHATSAPP_INVITATION_CONTENT_SID: optionalString,
+  TWILIO_WHATSAPP_FRIEND_CONTENT_SID: optionalString,
+  TWILIO_WHATSAPP_NOTE_CONTENT_SID: optionalString,
   // Same idea, for the agent's own task/approval notifications back to its
   // linked owner number (whatsapp-bridge.service.js) — the Twilio-provider
   // equivalent of WHATSAPP_AGENT_TEMPLATE_NAME.

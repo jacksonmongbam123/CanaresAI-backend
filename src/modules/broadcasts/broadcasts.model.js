@@ -4,7 +4,7 @@ import mongoose, { Schema } from 'mongoose';
 const broadcastSchema = new Schema(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-    kind: { type: String, enum: ['reminder', 'event', 'task', 'note'], required: true },
+    kind: { type: String, enum: ['reminder', 'event', 'task', 'note', 'invitation'], required: true },
     message: { type: String, required: true },
     via: { type: [String], default: ['whatsapp'] },
     scheduledAtUtc: { type: Date, required: true },
