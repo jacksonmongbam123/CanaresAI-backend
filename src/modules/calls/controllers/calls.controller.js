@@ -89,6 +89,15 @@ export const callsController = {
     }
   },
 
+  async createContacts(req, res, next) {
+    try {
+      const result = await callsService.createContacts(req.user.id, req.body.contacts);
+      sendSuccess(res, result, 201);
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async deleteContact(req, res, next) {
     try {
       const result = await callsService.deleteContact(req.user.id, String(req.params.id));

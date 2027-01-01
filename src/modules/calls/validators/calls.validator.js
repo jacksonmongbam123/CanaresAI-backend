@@ -7,6 +7,15 @@ export const createContactSchema = z.object({
   vipRouting: z.enum(['ai_handle', 'forward', 'block']).optional().default('ai_handle'),
 });
 
+/** Rows as read from a spreadsheet. Each is checked on its own in the service,
+ *  so one bad row never rejects the whole file. */
+export const bulkContactsSchema = z.object({
+  contacts: z
+    .array(z.object({ name: z.string().default(''), phoneNumber: z.string().default(''), notes: z.string().default('') }))
+    .min(1)
+    .max(5000),
+});
+
 export const placeCallSchema = z
   .object({
     contactId: z.string().min(1).optional(),

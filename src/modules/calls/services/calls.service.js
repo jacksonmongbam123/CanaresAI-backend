@@ -18,7 +18,7 @@ import { assignmentOf, numberFor } from '../../../services/telephony/numbers.js'
 import { callConversationService, personalGreeting } from './callConversation.service.js';
 import { recordingLink, withRecording } from './recordings.js';
 import { decryptSensitiveText } from '../../../utils/crypto.js';
-import { phoneLookupCandidates, toDialablePhoneNumber } from '../../../utils/phone.js';
+import { phoneLookupCandidates, toDialablePhoneNumber, normalizePhoneNumber, phoneMatchKey } from '../../../utils/phone.js';
 import { UserRepository } from '../../auth/auth.repository.js';
 import { logger } from '../../../utils/logger.js';
 import { plannerService } from '../../planner/planner.service.js';
@@ -238,7 +238,36 @@ export const callsService = {
   },
 
   async listContacts(userId) {
-    return CallContactRepository.findMany({ userId }, { sort: { createdAt: -1 }, limit: 200 });
+    return CallContactRepository.findMany({ userId }, { sort: { createdAt: -1 }, limit: 5000 });
+  },
+
+  /** Bulk upload: numbers already saved, or repeated in the file, are skipped. */
+  async createContacts(userId, rows) {
+    const existing = await CallContactRepository.findMany({ userId });
+    const seen = new Set(existing.map((c) => phoneMatchKey(c.phoneNumber)));
+    const toCreate = [];
+    const invalid = [];
+    let duplicates = 0;
+    rows.forEach((row, index) => {
+      const name = row.name.trim().slice(0, 120);
+      const phoneNumber = normalizePhoneNumber(row.phoneNumber);
+      if (!name || !phoneNumber) {
+        // +2: rows are counted as the spreadsheet shows them, under a header.
+        invalid.push({ row: index + 2, name, reason: name ? 'Invalid mobile number' : 'Name is missing' });
+        return;
+      }
+      const key = phoneMatchKey(phoneNumber);
+      if (seen.has(key)) {
+        duplicates += 1;
+        return;
+      }
+      seen.add(key);
+      toCreate.push({ userId, name, phoneNumber, notes: row.notes.trim().slice(0, 500), vipRouting: 'ai_handle' });
+    });
+    for (let i = 0; i < toCreate.length; i += 50) {
+      await Promise.all(toCreate.slice(i, i + 50).map((c) => CallContactRepository.create(c)));
+    }
+    return { added: toCreate.length, duplicates, invalid };
   },
 
   async createContact(userId, input) {
