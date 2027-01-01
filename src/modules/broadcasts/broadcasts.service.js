@@ -71,7 +71,6 @@ export function present(b) {
     id: String(b._id),
     kind: b.kind,
     message: b.message,
-    people: b.recipients.length === 1 ? b.recipients[0].name : null,
     via: b.via,
     scheduledAtUtc: b.scheduledAtUtc,
     status: b.status,
