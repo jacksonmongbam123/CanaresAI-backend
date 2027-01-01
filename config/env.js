@@ -180,9 +180,6 @@ const envSchema = z.object({
   SMTP_USER: optionalString,
   SMTP_PASS: optionalString,
   SMTP_FROM: optionalString,
-  // Query-param key gating the GET /auth/debug-smtp diagnostic route below.
-  // Unset (the default) disables the route entirely.
-  SMTP_DEBUG_KEY: optionalString,
   // Resend (https://resend.com) sends mail over its HTTPS API instead of a raw
   // SMTP socket, so it isn't affected by Render blocking outbound SMTP ports
   // on free web services. Preferred over SMTP_HOST above when both are set —

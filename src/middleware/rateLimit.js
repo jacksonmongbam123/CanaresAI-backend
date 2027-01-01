@@ -49,3 +49,26 @@ export const webhookRateLimiter = rateLimit({
     },
   },
 });
+
+/**
+ * Login codes cost money to send. The per-address limit above does not stop one
+ * number being texted from many addresses, so codes are also counted per number
+ * (its last ten digits, however it was typed).
+ */
+export function phoneCodeLimiter({ max = 5, windowMs = 60 * 60 * 1000, skip = () => isTestRun } = {}) {
+  return rateLimit({
+    windowMs,
+    max,
+    skip,
+    keyGenerator: (req) => `phone:${String(req.body?.phoneNumber || '').replace(/\D/g, '').slice(-10)}`,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+      success: false,
+      error: {
+        code: ERROR_CODES.RATE_LIMITED,
+        message: 'Too many codes requested for this number. Please try again in an hour.',
+      },
+    },
+  });
+}

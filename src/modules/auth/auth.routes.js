@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate } from '../../middleware/authenticate.js';
-import { authRateLimiter } from '../../middleware/rateLimit.js';
+import { authRateLimiter, phoneCodeLimiter } from '../../middleware/rateLimit.js';
 import { validate } from '../../middleware/validate.js';
 import { authController } from './controllers/auth.controller.js';
 import {
@@ -31,7 +31,9 @@ router.post(
   validate({ body: resendVerificationSchema }),
   authController.resendVerification
 );
-router.post('/phone/start', authRateLimiter, validate({ body: phoneOtpStartSchema }), authController.phoneOtpStart);
+// One count per number, shared by both routes that send a code.
+const codeLimiter = phoneCodeLimiter();
+router.post('/phone/start', authRateLimiter, validate({ body: phoneOtpStartSchema }), codeLimiter, authController.phoneOtpStart);
 router.post('/phone/verify', authRateLimiter, validate({ body: phoneOtpVerifySchema }), authController.phoneOtpVerify);
 // A signed-in account (email or Google) confirming its own mobile number —
 // required before the phone's missed/declined calls are acted on.
@@ -40,6 +42,7 @@ router.post(
   authenticate,
   authRateLimiter,
   validate({ body: phoneLinkStartSchema }),
+  codeLimiter,
   authController.phoneLinkStart
 );
 router.post(
@@ -53,8 +56,5 @@ router.post('/google', authRateLimiter, validate({ body: googleSignInSchema }), 
 router.post('/forgot-password', authRateLimiter, validate({ body: forgotPasswordSchema }), authController.forgotPassword);
 router.post('/reset-password', authRateLimiter, validate({ body: resetPasswordSchema }), authController.resetPassword);
 router.get('/me', authenticate, authController.me);
-// Diagnostic only: GET /auth/debug-smtp?key=...&to=you@example.com — 404s unless
-// SMTP_DEBUG_KEY is set on the server and matches. See auth.service.js#testSmtp.
-router.get('/debug-smtp', authRateLimiter, authController.debugSmtp);
 
 export default router;

@@ -32,7 +32,7 @@ function getTransporter() {
       // Nodemailer has no timeout by default, so a blocked port or a wrong
       // host hangs the TCP connect for minutes instead of failing fast —
       // these cap each phase at 15s so a bad SMTP config errors out quickly
-      // (and debug-smtp returns a real reason) instead of spinning forever.
+      // instead of spinning forever.
       connectionTimeout: 15_000,
       greetingTimeout: 15_000,
       socketTimeout: 15_000,
@@ -84,40 +84,5 @@ export async function sendMail({ to, subject, text }) {
       error: err instanceof Error ? err.message : String(err),
     });
     return { sent: false, reason: 'send_failed' };
-  }
-}
-
-/**
- * Same as sendMail, but for the GET /auth/debug-smtp diagnostic route: it
- * never swallows the error, so a misconfigured provider shows its real error
- * (Resend auth failure, SMTP ECONNREFUSED/timeout, etc.) instead of the
- * generic "send_failed" that callers like resendEmailVerification() get
- * back, by design, since they fire the email with `void` and must not fail
- * the request just because mail delivery did.
- */
-export async function sendTestMail(to) {
-  if (!isMailConfigured()) {
-    return {
-      ok: false,
-      reason: 'No mail provider is configured: set RESEND_API_KEY, or SMTP_HOST, plus SMTP_FROM.',
-    };
-  }
-  try {
-    if (env.HAS_RESEND) {
-      const result = await sendViaResend({
-        to,
-        subject: 'CanaresAI mail test',
-        text: 'If you got this, outgoing email (via Resend) is working.',
-      });
-      return { ok: true, provider: 'resend', id: result.id };
-    }
-    const info = await sendViaSmtp({
-      to,
-      subject: 'CanaresAI SMTP test',
-      text: 'If you got this, outgoing email (via SMTP) is working.',
-    });
-    return { ok: true, provider: 'smtp', messageId: info.messageId, response: info.response };
-  } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }
 }

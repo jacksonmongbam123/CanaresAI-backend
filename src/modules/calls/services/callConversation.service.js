@@ -14,6 +14,7 @@ import {
   CallSettingsRepository,
 } from '../../call-assistant/callAssistant.repository.js';
 import { CallEventRepository, CallRepository, CallTranscriptRepository } from '../calls.repository.js';
+import { relayToken } from '../../../services/telephony/relayToken.js';
 
 /**
  * Hard stops for a single call. Each caller turn costs one model call, so an
@@ -155,9 +156,10 @@ export const callConversationService = {
   },
 
   /** Conversation Relay equivalent of buildOpeningTwiml — hands the call to the WS bridge. */
-  buildOpeningRelayTwiml(settings) {
+  buildOpeningRelayTwiml(settings, callSid) {
     return telephonyAdapter.buildConversationRelayTwiml({
       wsUrl: env.TWILIO_RELAY_WS_URL,
+      token: relayToken(callSid),
       welcomeGreeting: settings.greetingMessage,
     });
   },

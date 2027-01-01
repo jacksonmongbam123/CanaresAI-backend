@@ -145,15 +145,6 @@ export const authController = {
     }
   },
 
-  async debugSmtp(req, res, next) {
-    try {
-      const result = await authService.testSmtp(req.query.to, req.query.key);
-      sendSuccess(res, result);
-    } catch (err) {
-      next(err);
-    }
-  },
-
   async me(req, res, next) {
     try {
       const user = await authService.getCurrentUser(req.user.id);

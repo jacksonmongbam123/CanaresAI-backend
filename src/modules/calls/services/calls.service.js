@@ -683,7 +683,7 @@ export const callsService = {
           deduplicated: false,
           twiml:
             settings?.voiceEngine === 'relay'
-              ? callConversationService.buildOpeningRelayTwiml(opening)
+              ? callConversationService.buildOpeningRelayTwiml(opening, callSid)
               : callConversationService.buildOpeningTwiml(opening, params.url),
         };
       }
@@ -697,7 +697,7 @@ export const callsService = {
           deduplicated: false,
           twiml:
             settings?.voiceEngine === 'relay'
-              ? callConversationService.buildOpeningRelayTwiml({ greetingMessage: `${opening} ${REPLY_PROMPT}` })
+              ? callConversationService.buildOpeningRelayTwiml({ greetingMessage: `${opening} ${REPLY_PROMPT}` }, callSid)
               : telephonyAdapter.buildGatherTwiml({
                   preamble: opening,
                   prompt: REPLY_PROMPT,
@@ -715,7 +715,7 @@ export const callsService = {
         deduplicated: false,
         twiml:
           settings?.voiceEngine === 'relay'
-            ? callConversationService.buildOpeningRelayTwiml(opening)
+            ? callConversationService.buildOpeningRelayTwiml(opening, callSid)
             : callConversationService.buildOpeningTwiml(opening, params.url),
       };
     }
@@ -814,7 +814,7 @@ export const callsService = {
         deduplicated: false,
         twiml:
           matchedSettings.voiceEngine === 'relay'
-            ? callConversationService.buildOpeningRelayTwiml(opening)
+            ? callConversationService.buildOpeningRelayTwiml(opening, callSid)
             : callConversationService.buildOpeningTwiml(opening, params.url),
       };
     }

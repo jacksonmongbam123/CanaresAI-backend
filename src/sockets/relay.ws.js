@@ -1,4 +1,5 @@
 import { WebSocketServer } from 'ws';
+import { isValidRelayToken } from '../services/telephony/relayToken.js';
 import { callConversationService } from '../modules/calls/services/callConversation.service.js';
 import { logger } from '../utils/logger.js';
 import { initPlivoStreamServer, STREAM_PATH } from './plivoStream.ws.js';
@@ -42,7 +43,13 @@ export function initRelayWebSocketServer(httpServer) {
 
       try {
         if (msg.type === 'setup') {
-          callSid = String(msg.callSid || '');
+          const id = String(msg.callSid || '');
+          if (!isValidRelayToken(id, msg.customParameters?.token)) {
+            logger.warn('Rejected a Conversation Relay socket without a valid token', { callSid: id });
+            ws.close(1008, 'Unauthorized');
+            return;
+          }
+          callSid = id;
           return;
         }
 
