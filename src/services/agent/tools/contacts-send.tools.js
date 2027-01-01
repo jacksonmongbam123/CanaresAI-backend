@@ -57,7 +57,7 @@ export function registerContactsSendTools() {
   registerTool({
     name: 'contacts.send',
     specialist: 'communication',
-    description: `Send a reminder, event, task or note to up to 20 named contacts. to is their names or numbers. ${HOW}`,
+    description: `Send a reminder, event, task, note or invitation to up to 20 named contacts. to is their names or numbers. ${HOW}`,
     risk: 'sensitive',
     direct: true,
     args: z.object({ to: z.array(z.string().trim().min(1)).min(1).max(20), ...shared }),
