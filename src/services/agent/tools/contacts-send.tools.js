@@ -72,7 +72,7 @@ export function registerContactsSendTools() {
     name: 'contacts.send_bulk',
     specialist: 'communication',
     description:
-      'Send a reminder, event, task or note to ALL contacts (all: true) or to every contact whose name starts with given letters ' +
+      'Send a reminder, event, task, note or invitation to ALL contacts (all: true) or to every contact whose name starts with given letters ' +
       `(letters: ["a","b"]). It goes at once. One send reaches at most 200 people (50 for calls) and 500 a day. For "the first 200" set limit: 200; for the next batch also set offset: 200, then 400. ${HOW}`,
     risk: 'sensitive',
     args: z.object({ all: z.boolean().optional(), letters: z.array(z.string().trim().length(1)).max(26).optional(), limit: z.number().int().min(1).max(200).optional(), offset: z.number().int().min(0).optional(), ...shared }),
